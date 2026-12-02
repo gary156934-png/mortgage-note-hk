@@ -42,7 +42,9 @@ import {
   Scale,
   ArrowLeftRight,
   Cloud,
-  CloudUpload
+  CloudUpload,
+  Lock,
+  KeyRound
 } from 'lucide-react';
 
 // ==========================================
@@ -73,6 +75,7 @@ const COUPLE_LEDGER_DOC_ID = 'gary_couple_home_main';
 
 // 預設帳本設定結構
 const DEFAULT_SETTINGS = {
+  appPasscode: '1001',
   ledgerName: '我們的安樂窩供樓帳本',
   bankName: '東亞銀行 (BEA)',
   propertyPrice: 6500000,
@@ -137,6 +140,13 @@ export default function App() {
   const [initialLoading, setInitialLoading] = useState(true);
   const [syncStatus, setSyncStatus] = useState('synced'); // 'synced' | 'saving' | 'error'
   const [dbErrorMsg, setDbErrorMsg] = useState('');
+
+  // 密碼鎖定狀態
+  const [isUnlocked, setIsUnlocked] = useState(false);
+  const [passcodeInput, setPasscodeInput] = useState('');
+  const [passcodeError, setPasscodeError] = useState('');
+  const [showChangePinModal, setShowChangePinModal] = useState(false);
+  const [newPinInput, setNewPinInput] = useState('');
 
   // 分頁: 'calculator' | 'upfront' | 'records'
   const [activeTab, setActiveTab] = useState('calculator');
@@ -1067,6 +1077,35 @@ export default function App() {
   };
 
   // ==========================================
+  // 密碼驗證與修改功能
+  // ==========================================
+  const handleUnlockSubmit = (e) => {
+    e.preventDefault();
+    const expectedPin = String(settings.appPasscode || '1001').trim();
+    if (passcodeInput.trim() === expectedPin) {
+      setIsUnlocked(true);
+      setPasscodeInput('');
+      setPasscodeError('');
+    } else {
+      setPasscodeError('密碼不正確，請重新輸入！');
+      setPasscodeInput('');
+    }
+  };
+
+  const handleSaveNewPasscode = (e) => {
+    e.preventDefault();
+    const cleanPin = newPinInput.trim();
+    if (cleanPin.length < 4) {
+      showToast('請輸入至少 4 位數字或字元作為新密碼', 'error');
+      return;
+    }
+    updateSettingField('appPasscode', cleanPin);
+    setShowChangePinModal(false);
+    setNewPinInput('');
+    showToast(`已更新專屬密碼為「${cleanPin}」並同步至雲端！`);
+  };
+
+  // ==========================================
   // 首次載入中畫面
   // ==========================================
   if (initialLoading) {
@@ -1074,6 +1113,69 @@ export default function App() {
       <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-4">
         <div className="w-11 h-11 border-4 border-emerald-600 border-t-transparent rounded-full animate-spin mb-3" />
         <p className="text-slate-600 font-semibold text-sm">正在同步你哋嘅專屬供樓帳本...</p>
+      </div>
+    );
+  }
+
+  // ==========================================
+  // 專屬密碼解鎖畫面 (預設密碼：1001)
+  // ==========================================
+  if (!isUnlocked) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-950 flex items-center justify-center p-4">
+        <div className="max-w-sm w-full bg-white rounded-3xl shadow-2xl overflow-hidden border border-slate-100">
+          <div className="bg-emerald-600 p-7 text-white text-center">
+            <div className="w-14 h-14 bg-white/20 backdrop-blur-sm rounded-2xl flex items-center justify-center mx-auto mb-3 shadow-inner">
+              <Lock className="w-7 h-7 text-white" />
+            </div>
+            <h1 className="text-xl font-bold tracking-tight">
+              {settings.ledgerName || '情侶專用供樓帳本'}
+            </h1>
+            <p className="text-emerald-100 text-xs mt-1.5">
+              私人共享帳本・請輸入專屬密碼解鎖
+            </p>
+          </div>
+
+          <form onSubmit={handleUnlockSubmit} className="p-6 space-y-4">
+            {dbErrorMsg && (
+              <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-600" />
+                <span>{dbErrorMsg}</span>
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1.5 text-center">
+                輸入 4 位數字密碼
+              </label>
+              <input
+                type="password"
+                inputMode="numeric"
+                maxLength={8}
+                autoFocus
+                value={passcodeInput}
+                onChange={(e) => {
+                  setPasscodeInput(e.target.value);
+                  if (passcodeError) setPasscodeError('');
+                }}
+                placeholder="••••"
+                className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-2xl text-center text-2xl font-extrabold tracking-[0.4em] text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+              {passcodeError && (
+                <p className="text-xs text-red-600 font-semibold text-center mt-2">
+                  {passcodeError}
+                </p>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              className="w-full py-3 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl shadow-md transition cursor-pointer"
+            >
+              解鎖進入帳本
+            </button>
+          </form>
+        </div>
       </div>
     );
   }
@@ -1184,15 +1286,36 @@ export default function App() {
             </button>
           </nav>
 
-          {/* 右側快速記錄按鈕 */}
-          <button
-            onClick={openNewRecordModal}
-            className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold rounded-xl shadow-xs transition flex items-center gap-1.5 shrink-0 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span className="hidden sm:inline">記錄本月供款</span>
-            <span className="sm:hidden">記帳</span>
-          </button>
+          {/* 右側快速記錄、更改密碼與鎖定按鈕 */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setNewPinInput(settings.appPasscode || '1001');
+                setShowChangePinModal(true);
+              }}
+              className="p-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl transition cursor-pointer"
+              title="更改專屬密碼"
+            >
+              <KeyRound className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsUnlocked(false)}
+              className="p-2 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl transition cursor-pointer"
+              title="立即鎖定帳本"
+            >
+              <Lock className="w-4 h-4" />
+            </button>
+            <button
+              onClick={openNewRecordModal}
+              className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold rounded-xl shadow-xs transition flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span className="hidden sm:inline">記錄本月供款</span>
+              <span className="sm:hidden">記帳</span>
+            </button>
+          </div>
         </div>
       </header>
 
@@ -2936,6 +3059,66 @@ export default function App() {
                   className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold rounded-xl shadow-sm transition cursor-pointer"
                 >
                   {submittingRecord ? '儲存中...' : '確認並儲存記錄'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ==========================================
+          彈出視窗：更改專屬密碼 Modal
+      ========================================== */}
+      {showChangePinModal && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-sm w-full shadow-2xl border border-slate-100 overflow-hidden">
+            <div className="bg-slate-900 text-white px-6 py-4 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <KeyRound className="w-5 h-5 text-emerald-400" />
+                <h3 className="font-bold text-base">更改專屬解鎖密碼</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowChangePinModal(false)}
+                className="p-1 text-slate-400 hover:text-white rounded-lg cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveNewPasscode} className="p-6 space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1.5">
+                  設定新密碼（至少 4 位數字，預設為 1001）
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={8}
+                  value={newPinInput}
+                  onChange={(e) => setNewPinInput(e.target.value)}
+                  placeholder="例如：1001"
+                  className="w-full px-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-center text-xl font-extrabold tracking-widest text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  required
+                />
+                <p className="text-[11px] text-slate-400 mt-1.5">
+                  儲存後會即時同步至雲端，下次雙方打開帳本時均需輸入新密碼。
+                </p>
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowChangePinModal(false)}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-xl cursor-pointer"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs transition cursor-pointer"
+                >
+                  確認更改密碼
                 </button>
               </div>
             </form>
