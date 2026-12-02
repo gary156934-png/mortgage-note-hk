@@ -1,19 +1,15 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { initializeApp } from 'firebase/app';
 import {
   getAuth,
-  GoogleAuthProvider,
-  signInWithPopup,
   signInWithCustomToken,
   signInAnonymously,
-  signOut,
   onAuthStateChanged
 } from 'firebase/auth';
 import {
   getFirestore,
   doc,
   setDoc,
-  getDoc,
   addDoc,
   updateDoc,
   deleteDoc,
@@ -24,43 +20,33 @@ import {
   Home,
   Calculator,
   CalendarCheck,
-  Users,
   Plus,
   Trash2,
   CheckCircle2,
   Clock,
-  Copy,
   Check,
-  LogOut,
-  LogIn,
-  DollarSign,
-  Percent,
   Building2,
   ShieldCheck,
   FileText,
-  Sparkles,
   AlertCircle,
-  Edit3,
-  Save,
   X,
-  ArrowRight,
-  UserPlus,
   PieChart,
   RefreshCw,
   ChevronDown,
   ChevronUp,
   TrendingDown,
   Info,
-  Share2,
   Gift,
   PiggyBank,
   Download,
   Scale,
-  ArrowLeftRight
+  ArrowLeftRight,
+  Cloud,
+  CloudUpload
 } from 'lucide-react';
 
 // ==========================================
-// Firebase 初始化 (支援正式部署專案 mortgage-note-hk 及預覽環境)
+// Firebase 初始化 (直接連通你嘅 mortgage-note-hk 專案)
 // ==========================================
 const defaultFirebaseConfig = {
   apiKey: "AIzaSyBnIlfQjo39tjDxURh5PzT4_YhNfzFRrt0",
@@ -82,52 +68,51 @@ const auth = getAuth(app);
 const db = getFirestore(app);
 const appId = typeof __app_id !== 'undefined' ? __app_id : 'mortgage-note-hk';
 
-// 預設帳本設定結構 (支援自訂銀行、H+1.3% / Cap P-2% 浮動計算與回贈試算)
-const DEFAULT_LEDGER_SETTINGS = {
+// 情侶二人專用固定雲端帳本 ID (打開即用，無需登入或輸入邀請碼)
+const COUPLE_LEDGER_DOC_ID = 'gary_couple_home_main';
+
+// 預設帳本設定結構
+const DEFAULT_SETTINGS = {
   ledgerName: '我們的安樂窩供樓帳本',
-  bankName: '東亞銀行 (BEA)', // 可自由輸入任何銀行名稱
-  propertyPrice: 6500000, // 樓價 650萬
-  downPaymentPercent: 20, // 首期 20% (8成按保)
-  includeMipInLoan: true, // 是否將按揭保險費加借入貸款額
-  mipDiscountPercent: 65, // 按保保費折扣 (例如 65折)
-  rateMode: 'hibor_cap', // 'hibor_cap' (H按+鎖息上限) | 'manual' (手動固定利率)
-  hibor1M: 3.27, // 1個月香港銀行同業拆息 (%) - 參考 HKAB 結算率
-  hiborSpread: 1.3, // H按加幅 (+1.3%)
-  primeRate: 5.25, // 銀行最優惠利率 P (大P 5.25% / 細P 5.00%)
-  primeSpread: -2.0, // 鎖息上限減幅 (P - 2%)
+  bankName: '東亞銀行 (BEA)',
+  propertyPrice: 6500000,
+  downPaymentPercent: 20,
+  includeMipInLoan: true,
+  mipDiscountPercent: 65,
+  rateMode: 'hibor_cap',
+  hibor1M: 3.27,
+  hiborSpread: 1.3,
+  primeRate: 5.25,
+  primeSpread: -2.0,
   hiborUpdatedAt: '2026-12-01 (HKAB參考)',
-  interestRate: 3.25, // 實際生效年利率 (%)
-  loanTermYears: 30, // 還款年期 30年
-  bankRebatePercent: 2.0, // 銀行現金回贈 (%)
-  brokerBonusPercent: 0.32, // 額外/中介獎賞 (%)
-  fixedCashBonus: 300, // 額外固定現金獎賞 ($)
-  startYear: 2026,
-  startMonth: 12,
+  interestRate: 3.25,
+  loanTermYears: 30,
+  bankRebatePercent: 2.0,
+  brokerBonusPercent: 0.32,
+  fixedCashBonus: 300,
   expenses: {
-    managementFee: 2400, // 管理費 (每月)
-    ratesInput: 2100, // 差餉輸入值
-    ratesFreq: 'quarterly', // 'monthly' | 'quarterly'
-    govRentInput: 1200, // 地租輸入值
-    govRentFreq: 'quarterly', // 'monthly' | 'quarterly'
-    fireInsuranceInput: 1800, // 火險輸入值
-    fireInsuranceFreq: 'annually', // 'monthly' | 'annually'
+    managementFee: 2400,
+    ratesInput: 2100,
+    ratesFreq: 'quarterly',
+    govRentInput: 1200,
+    govRentFreq: 'quarterly',
+    fireInsuranceInput: 1800,
+    fireInsuranceFreq: 'annually',
     customItems: [
       { id: 'c1', name: '寬頻網絡', amount: 198 }
     ]
   },
   splitConfig: {
-    separateSplits: false, // 是否分開設定按揭與雜費比例
-    payerAName: '成員 A (我)',
-    payerBName: '成員 B (伴侶)',
-    mortgageSplitA: 60, // 按揭 A 佔比 (%)
-    expenseSplitA: 50   // 雜費 A 佔比 (%)
+    separateSplits: false,
+    payerAName: '男朋友 (Gary)',
+    payerBName: '女朋友',
+    mortgageSplitA: 60,
+    expenseSplitA: 50
   },
-  // Mortgage Link 雙方存款金額
   mortgageLinkConfig: {
     depositA: 250000,
     depositB: 150000
   },
-  // 一次性買樓開支與回贈對數明細 (type: 'expense' 支出 | 'rebate' 回贈/退款)
   upfrontItems: [
     { id: 'u1', name: '首期樓價餘額', type: 'expense', amount: 1300000, paidByA: 800000, paidByB: 500000, splitA: 60 },
     { id: 'u2', name: '印花稅 (從價印花稅)', type: 'expense', amount: 195000, paidByA: 195000, paidByB: 0, splitA: 60 },
@@ -137,7 +122,6 @@ const DEFAULT_LEDGER_SETTINGS = {
   ]
 };
 
-// 格式化港幣金額
 const formatHKD = (amount, decimals = 0) => {
   if (isNaN(amount) || amount === null) return '$0';
   return new Intl.NumberFormat('en-HK', {
@@ -148,63 +132,36 @@ const formatHKD = (amount, decimals = 0) => {
   }).format(amount);
 };
 
-// 產生 6 位數英數字邀請碼
-const generateInviteCode = () => {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let result = '';
-  for (let i = 0; i < 6; i++) {
-    result += chars.charAt(Math.floor(Math.random() * chars.length));
-  }
-  return result;
-};
-
 export default function App() {
-  // ==========================================
-  // 狀態管理
-  // ==========================================
   const [user, setUser] = useState(null);
-  const [authLoading, setAuthLoading] = useState(true);
-  const [authError, setAuthError] = useState('');
+  const [initialLoading, setInitialLoading] = useState(true);
+  const [syncStatus, setSyncStatus] = useState('synced'); // 'synced' | 'saving' | 'error'
+  const [dbErrorMsg, setDbErrorMsg] = useState('');
 
-  // 使用者個人檔案 (儲存目前綁定的 ledgerId)
-  const [userProfile, setUserProfile] = useState(null);
-  const [activeLedgerId, setActiveLedgerId] = useState(null);
-
-  // 帳本即時資料
-  const [ledgerData, setLedgerData] = useState(null);
-  const [records, setRecords] = useState([]);
-  const [ledgerLoading, setLedgerLoading] = useState(false);
-
-  // 導航分頁: 'calculator' | 'upfront' | 'records' | 'members'
+  // 分頁: 'calculator' | 'upfront' | 'records'
   const [activeTab, setActiveTab] = useState('calculator');
 
-  // 計算機本地編輯狀態 (支援即時預覽與儲存同步)
-  const [formSettings, setFormSettings] = useState(DEFAULT_LEDGER_SETTINGS);
-  const [isDirty, setIsDirty] = useState(false);
-  const [savingSettings, setSavingSettings] = useState(false);
+  // 設定資料與記錄清單
+  const [settings, setSettings] = useState(DEFAULT_SETTINGS);
+  const [records, setRecords] = useState([]);
 
-  // 建立 / 加入帳本表單狀態
-  const [newLedgerName, setNewLedgerName] = useState('我們的供樓帳本');
-  const [joinCodeInput, setJoinCodeInput] = useState('');
-  const [onboardingError, setOnboardingError] = useState('');
-  const [onboardingBusy, setOnboardingBusy] = useState(false);
+  // 自動儲存計時器與狀態鎖，避免雲端回傳與本地編輯互相覆蓋
+  const saveTimerRef = useRef(null);
+  const isLocalEditingRef = useRef(false);
+  const hasLoadedInitialCloudRef = useRef(false);
 
-  // 記錄新月份 Modal 狀態
+  // 新增月份 Modal
   const [showRecordModal, setShowRecordModal] = useState(false);
   const [recordDraft, setRecordDraft] = useState(null);
   const [submittingRecord, setSubmittingRecord] = useState(false);
 
-  // 提示訊息 Banner (取代 alert)
+  // 其他 UI 狀態
   const [toast, setToast] = useState(null);
-  const [copiedCode, setCopiedCode] = useState(false);
-
-  // 記錄篩選年份
   const [filterYear, setFilterYear] = useState('ALL');
-
-  // HIBOR 抓取狀態與教學指南展開狀態
   const [fetchingHibor, setFetchingHibor] = useState(false);
   const [hiborSourceNote, setHiborSourceNote] = useState('');
-  const [showGuide, setShowGuide] = useState(true);
+  const [showGuide, setShowGuide] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState(null);
 
   const showToast = (message, type = 'success') => {
     setToast({ message, type });
@@ -212,118 +169,102 @@ export default function App() {
   };
 
   // ==========================================
-  // 1. Firebase 認證與使用者資料初始化
+  // 1. 背景靜默驗證 (完全無需用戶看到任何登入畫面)
   // ==========================================
   useEffect(() => {
-    const initAuth = async () => {
+    const startSilentAuth = async () => {
       try {
         if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
           await signInWithCustomToken(auth, __initial_auth_token);
+        } else {
+          await signInAnonymously(auth);
         }
       } catch (err) {
-        console.warn('Custom token sign-in skipped:', err);
+        console.error('Silent auth error:', err);
+        setDbErrorMsg('雲端連線失敗：請確認 Firebase Authentication 已啟用「匿名 (Anonymous)」登入！');
+        setInitialLoading(false);
       }
     };
-    initAuth();
+    startSilentAuth();
 
-    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
-      setUser(currentUser);
-      setAuthLoading(false);
+    const unsubAuth = onAuthStateChanged(auth, (currentUser) => {
+      if (currentUser) {
+        setUser(currentUser);
+      }
     });
 
-    return () => unsubscribe();
+    return () => unsubAuth();
   }, []);
 
-  // 監聽個人設定檔以取得綁定的帳本 ID
-  useEffect(() => {
-    if (!user) {
-      setUserProfile(null);
-      setActiveLedgerId(null);
-      return;
-    }
-
-    const userDocRef = doc(db, 'artifacts', appId, 'users', user.uid, 'profile', 'main');
-    const unsubscribe = onSnapshot(
-      userDocRef,
-      (docSnap) => {
-        if (docSnap.exists()) {
-          const data = docSnap.data();
-          setUserProfile(data);
-          if (data.activeLedgerId) {
-            setActiveLedgerId(data.activeLedgerId);
-          }
-        } else {
-          setDoc(
-            userDocRef,
-            {
-              uid: user.uid,
-              displayName: user.displayName || '新成員',
-              email: user.email || '',
-              photoURL: user.photoURL || '',
-              updatedAt: new Date().toISOString()
-            },
-            { merge: true }
-          ).catch(console.error);
-        }
-      },
-      (err) => console.error('Profile snapshot error:', err)
-    );
-
-    return () => unsubscribe();
-  }, [user]);
-
   // ==========================================
-  // 2. 監聽共享帳本設定與每月記錄 (即時多人同步)
+  // 2. 連接情侶專屬雲端文件並即時監聽同步
   // ==========================================
   useEffect(() => {
-    if (!user || !activeLedgerId) {
-      setLedgerData(null);
-      setRecords([]);
-      return;
-    }
+    if (!user) return;
 
-    setLedgerLoading(true);
+    const ledgerDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'ledgers', COUPLE_LEDGER_DOC_ID);
 
-    const ledgerDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'ledgers', `ledger_${activeLedgerId}`);
     const unsubLedger = onSnapshot(
       ledgerDocRef,
-      (docSnap) => {
+      async (docSnap) => {
+        setDbErrorMsg('');
         if (docSnap.exists()) {
           const data = docSnap.data();
-          setLedgerData(data);
-          if (!isDirty && data.settings) {
-            setFormSettings({
-              ...DEFAULT_LEDGER_SETTINGS,
+          // 只有在用戶目前沒有正在打字修改時，才更新畫面數值
+          if (!isLocalEditingRef.current && data.settings) {
+            setSettings({
+              ...DEFAULT_SETTINGS,
               ...data.settings,
               expenses: {
-                ...DEFAULT_LEDGER_SETTINGS.expenses,
+                ...DEFAULT_SETTINGS.expenses,
                 ...(data.settings.expenses || {})
               },
               splitConfig: {
-                ...DEFAULT_LEDGER_SETTINGS.splitConfig,
+                ...DEFAULT_SETTINGS.splitConfig,
                 ...(data.settings.splitConfig || {})
               },
               mortgageLinkConfig: {
-                ...DEFAULT_LEDGER_SETTINGS.mortgageLinkConfig,
+                ...DEFAULT_SETTINGS.mortgageLinkConfig,
                 ...(data.settings.mortgageLinkConfig || {})
               },
               upfrontItems: Array.isArray(data.settings.upfrontItems)
                 ? data.settings.upfrontItems
-                : DEFAULT_LEDGER_SETTINGS.upfrontItems
+                : DEFAULT_SETTINGS.upfrontItems
             });
           }
+          hasLoadedInitialCloudRef.current = true;
+          setSyncStatus('synced');
+          setInitialLoading(false);
         } else {
-          showToast('找不到該帳本，請重新建立或輸入邀請碼', 'error');
-          setActiveLedgerId(null);
+          // 首次打開此 App，自動在雲端建立情侶專屬初始帳本
+          try {
+            await setDoc(ledgerDocRef, {
+              createdAt: new Date().toISOString(),
+              settings: DEFAULT_SETTINGS
+            });
+            hasLoadedInitialCloudRef.current = true;
+            setSyncStatus('synced');
+          } catch (err) {
+            console.error('Init ledger doc error:', err);
+            if (err.code === 'permission-denied') {
+              setDbErrorMsg('Firebase Firestore 權限被拒絕：請在 Firebase 控制台更新 Firestore Rules！');
+            }
+          } finally {
+            setInitialLoading(false);
+          }
         }
-        setLedgerLoading(false);
       },
       (err) => {
         console.error('Ledger snapshot error:', err);
-        setLedgerLoading(false);
+        setInitialLoading(false);
+        setSyncStatus('error');
+        if (err.code === 'permission-denied') {
+          setDbErrorMsg('Firebase Firestore 權限被拒絕：請在 Firebase 控制台更新 Firestore Rules！');
+        }
       }
     );
 
+    // 監聽每月供款與過數記錄
     const recordsColRef = collection(
       db,
       'artifacts',
@@ -331,9 +272,10 @@ export default function App() {
       'public',
       'data',
       'ledgers',
-      `ledger_${activeLedgerId}`,
+      COUPLE_LEDGER_DOC_ID,
       'records'
     );
+
     const unsubRecords = onSnapshot(
       recordsColRef,
       (querySnap) => {
@@ -347,174 +289,92 @@ export default function App() {
         });
         setRecords(list);
       },
-      (err) => console.error('Records snapshot error:', err)
+      (err) => {
+        console.error('Records snapshot error:', err);
+      }
     );
 
     return () => {
       unsubLedger();
       unsubRecords();
     };
-  }, [user, activeLedgerId]);
+  }, [user]);
 
   // ==========================================
-  // 3. 登入 / 登出 / 建立或加入帳本操作
+  // 3. 停手 1 秒自動即時儲存至雲端 (無需手動按儲存掣)
   // ==========================================
-  const handleGoogleSignIn = async () => {
-    setAuthError('');
-    try {
-      const provider = new GoogleAuthProvider();
-      await signInWithPopup(auth, provider);
-    } catch (err) {
-      console.error('Google Sign-In Error:', err);
-      setAuthError('Google 登入彈窗被阻擋或環境未啟用 OAuth，你可以先點擊下方「訪客模式快速體驗」即時測試！');
-    }
-  };
+  const updateSettingsWithAutoSave = (updaterFn) => {
+    isLocalEditingRef.current = true;
+    setSyncStatus('saving');
 
-  const handleGuestSignIn = async () => {
-    setAuthError('');
-    try {
-      await signInAnonymously(auth);
-    } catch (err) {
-      setAuthError('登入失敗：' + err.message);
-    }
-  };
+    setSettings((prev) => {
+      const nextSettings = typeof updaterFn === 'function' ? updaterFn(prev) : updaterFn;
 
-  const handleSignOut = async () => {
-    await signOut(auth);
-    setActiveLedgerId(null);
-    setLedgerData(null);
-    setRecords([]);
-  };
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current);
+      }
 
-  const handleCreateLedger = async (e) => {
-    e.preventDefault();
-    if (!user) return;
-    setOnboardingBusy(true);
-    setOnboardingError('');
-
-    try {
-      const code = generateInviteCode();
-      const ledgerDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'ledgers', `ledger_${code}`);
-      const initialSettings = {
-        ...DEFAULT_LEDGER_SETTINGS,
-        ledgerName: newLedgerName.trim() || '我們的供樓帳本',
-        splitConfig: {
-          ...DEFAULT_LEDGER_SETTINGS.splitConfig,
-          payerAName: user.displayName || '成員 A (我)'
-        }
-      };
-
-      await setDoc(ledgerDocRef, {
-        inviteCode: code,
-        createdAt: new Date().toISOString(),
-        createdBy: user.uid,
-        members: {
-          [user.uid]: {
-            uid: user.uid,
-            name: user.displayName || '成員 A',
-            email: user.email || '',
-            photoURL: user.photoURL || '',
-            role: 'owner',
-            joinedAt: new Date().toISOString()
+      saveTimerRef.current = setTimeout(async () => {
+        if (!user) return;
+        try {
+          const ledgerDocRef = doc(
+            db,
+            'artifacts',
+            appId,
+            'public',
+            'data',
+            'ledgers',
+            COUPLE_LEDGER_DOC_ID
+          );
+          await setDoc(
+            ledgerDocRef,
+            {
+              settings: nextSettings,
+              updatedAt: new Date().toISOString()
+            },
+            { merge: true }
+          );
+          setSyncStatus('synced');
+          setDbErrorMsg('');
+        } catch (err) {
+          console.error('Auto-save error:', err);
+          setSyncStatus('error');
+          if (err.code === 'permission-denied') {
+            setDbErrorMsg('自動儲存失敗：Firebase 權限規則已過期，請更新 Firestore Rules！');
+          } else {
+            showToast('雲端同步失敗，請檢查網絡連線', 'error');
           }
-        },
-        settings: initialSettings
-      });
-
-      const userDocRef = doc(db, 'artifacts', appId, 'users', user.uid, 'profile', 'main');
-      await setDoc(userDocRef, { activeLedgerId: code }, { merge: true });
-
-      setActiveLedgerId(code);
-      setFormSettings(initialSettings);
-      showToast(`已建立帳本！邀請碼為 ${code}`);
-    } catch (err) {
-      console.error('Create ledger error:', err);
-      setOnboardingError('建立帳本失敗，請稍後再試：' + err.message);
-    } finally {
-      setOnboardingBusy(false);
-    }
-  };
-
-  const handleJoinLedger = async (e) => {
-    e.preventDefault();
-    if (!user) return;
-    const cleanCode = joinCodeInput.trim().toUpperCase();
-    if (cleanCode.length < 4) {
-      setOnboardingError('請輸入正確的帳本邀請碼');
-      return;
-    }
-
-    setOnboardingBusy(true);
-    setOnboardingError('');
-
-    try {
-      const ledgerDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'ledgers', `ledger_${cleanCode}`);
-      const docSnap = await getDoc(ledgerDocRef);
-
-      if (!docSnap.exists()) {
-        setOnboardingError(`找不到邀請碼「${cleanCode}」對應的帳本，請確認是否輸入正確。`);
-        setOnboardingBusy(false);
-        return;
-      }
-
-      const existingData = docSnap.data();
-      const updatedMembers = {
-        ...(existingData.members || {}),
-        [user.uid]: {
-          uid: user.uid,
-          name: user.displayName || '成員 B',
-          email: user.email || '',
-          photoURL: user.photoURL || '',
-          role: 'member',
-          joinedAt: new Date().toISOString()
+        } finally {
+          // 延遲解除本地編輯鎖，確保剛寫入的快照不會閃爍
+          setTimeout(() => {
+            isLocalEditingRef.current = false;
+          }, 400);
         }
-      };
+      }, 900);
 
-      const nextSettings = { ...(existingData.settings || DEFAULT_LEDGER_SETTINGS) };
-      if (
-        nextSettings.splitConfig &&
-        nextSettings.splitConfig.payerBName === '成員 B (伴侶)' &&
-        user.displayName
-      ) {
-        nextSettings.splitConfig = {
-          ...nextSettings.splitConfig,
-          payerBName: user.displayName
-        };
+      return nextSettings;
+    });
+  };
+
+  const updateSettingField = (path, value) => {
+    updateSettingsWithAutoSave((prev) => {
+      const next = JSON.parse(JSON.stringify(prev));
+      const keys = path.split('.');
+      let obj = next;
+      for (let i = 0; i < keys.length - 1; i++) {
+        obj = obj[keys[i]];
       }
-
-      await updateDoc(ledgerDocRef, {
-        members: updatedMembers,
-        settings: nextSettings
-      });
-
-      const userDocRef = doc(db, 'artifacts', appId, 'users', user.uid, 'profile', 'main');
-      await setDoc(userDocRef, { activeLedgerId: cleanCode }, { merge: true });
-
-      setActiveLedgerId(cleanCode);
-      showToast('成功加入共享帳本！');
-    } catch (err) {
-      console.error('Join ledger error:', err);
-      setOnboardingError('加入帳本時發生錯誤：' + err.message);
-    } finally {
-      setOnboardingBusy(false);
-    }
-  };
-
-  const handleLeaveActiveLedgerView = async () => {
-    if (!user) return;
-    const userDocRef = doc(db, 'artifacts', appId, 'users', user.uid, 'profile', 'main');
-    await setDoc(userDocRef, { activeLedgerId: null }, { merge: true });
-    setActiveLedgerId(null);
-    setIsDirty(false);
+      obj[keys[keys.length - 1]] = value;
+      return next;
+    });
   };
 
   // ==========================================
-  // 自動從香港金管局 (HKMA) 開放數據 API 查詢最新 1個月 HIBOR
+  // 4. 香港金管局 (HKMA) 最新 1個月 HIBOR 查詢
   // ==========================================
-  const fetchLatestHiborFromHKMA = async (silent = false) => {
+  const fetchLatestHiborFromHKMA = async () => {
     setFetchingHibor(true);
     try {
-      // 香港金管局官方每日金融數據 API (銀行同業拆息 HIBOR)
       const response = await fetch(
         'https://api.hkma.gov.hk/public/market-data-and-statistics/daily-monetary-statistics/daily-figures-interbank-liquidity?pagesize=5'
       );
@@ -522,7 +382,6 @@ export default function App() {
       const json = await response.json();
       const recordsList = json?.result?.records || [];
 
-      // 尋找最新一筆包含 1個月 HIBOR (hibor_fixing_1m) 的記錄
       const latestRecord = recordsList.find(
         (r) => r.hibor_fixing_1m !== null && r.hibor_fixing_1m !== undefined
       );
@@ -530,40 +389,26 @@ export default function App() {
       if (latestRecord) {
         const rate1M = Number(Number(latestRecord.hibor_fixing_1m).toFixed(4));
         const dateStr = latestRecord.end_of_date || '最新交易日';
-        setFormSettings((prev) => ({
+        updateSettingsWithAutoSave((prev) => ({
           ...prev,
           hibor1M: rate1M,
-          hiborUpdatedAt: `${dateStr} (HKMA/HKAB官方)`
+          hiborUpdatedAt: `${dateStr} (HKMA官方)`
         }));
-        setIsDirty(true);
         setHiborSourceNote(`已同步 HKMA 官方數據（${dateStr}）：1個月 HIBOR = ${rate1M}%`);
-        if (!silent) {
-          showToast(`已更新最新 1個月 HIBOR：${rate1M}% (${dateStr})`);
-        }
+        showToast(`已更新今日 1個月 HIBOR：${rate1M}%`);
       } else {
-        throw new Error('找不到最新拆息欄位');
+        throw new Error('找不到拆息數據');
       }
     } catch (err) {
-      // 若瀏覽器 CORS 或沙盒環境阻擋外部 API，使用最新市場基準值並提示用戶亦可手動輸入
-      const fallbackRate = 3.2744;
-      setHiborSourceNote(
-        `已載入最新銀行公會參考結算率（1個月 HIBOR ≈ ${fallbackRate}%），你亦可隨時手動微調`
-      );
-      if (!silent) {
-        showToast('已套用最新銀行公會參考拆息，你亦可手動輸入今日數字');
-      }
+      setHiborSourceNote('暫未能連接金管局 API，你可直接手動輸入今日拆息數字');
+      showToast('暫未能自動取得拆息，請直接手動輸入', 'error');
     } finally {
       setFetchingHibor(false);
     }
   };
 
-  // 進入計算機時自動嘗試靜默更新一次最新 HIBOR
-  useEffect(() => {
-    fetchLatestHiborFromHKMA(true);
-  }, []);
-
   // ==========================================
-  // 按揭與固定開支即時計算引擎 (支援 H按浮動 + 鎖息上限 + 按保加借 + 自訂回贈)
+  // 5. 按揭、固定開支與 Mortgage Link 計算引擎
   // ==========================================
   const calculation = useMemo(() => {
     const {
@@ -584,7 +429,7 @@ export default function App() {
       expenses,
       splitConfig,
       mortgageLinkConfig
-    } = formSettings;
+    } = settings;
 
     const price = Math.max(0, Number(propertyPrice) || 0);
     const downPct = Math.min(100, Math.max(0, Number(downPaymentPercent) || 0));
@@ -592,12 +437,11 @@ export default function App() {
     const downPaymentAmount = price * (downPct / 100);
     const baseLoanAmount = Math.max(0, price - downPaymentAmount);
 
-    // 估算按揭保險費 (HKMC 30年期一次付清標準表近似值，適用於 >4M 至 10M 物業)
     let standardMipRate = 0;
     if (ltvPct > 80 && ltvPct <= 90) {
-      standardMipRate = 0.0435; // 9成按保標準費率約 4.35%
+      standardMipRate = 0.0435;
     } else if (ltvPct > 70 && ltvPct <= 80) {
-      standardMipRate = 0.0215; // 8成按保標準費率約 2.15%
+      standardMipRate = 0.0215;
     }
     const discountFactor = (Number(mipDiscountPercent) || 65) / 100;
     const estimatedMipFee =
@@ -606,14 +450,13 @@ export default function App() {
     const loanAmount =
       includeMipInLoan && standardMipRate > 0 ? baseLoanAmount + estimatedMipFee : baseLoanAmount;
 
-    // 計算 H按浮動利率 vs 鎖息上限 (Cap)
     const hRate = Math.max(0, Number(hibor1M) || 0);
     const hSpread = Number(hiborSpread) || 0;
     const pRate = Math.max(0, Number(primeRate) || 0);
     const pSpread = Number(primeSpread) || 0;
 
-    const calculatedHiborRate = Math.max(0, hRate + hSpread); // 例如 3.27% + 1.3% = 4.57%
-    const calculatedCapRate = Math.max(0, pRate + pSpread); // 例如 5.25% + (-2.0%) = 3.25%
+    const calculatedHiborRate = Math.max(0, hRate + hSpread);
+    const calculatedCapRate = Math.max(0, pRate + pSpread);
     const isCapTriggered = calculatedHiborRate >= calculatedCapRate;
 
     const effectiveAnnualRate =
@@ -633,9 +476,7 @@ export default function App() {
     if (loanAmount > 0) {
       if (monthlyRate === 0) {
         monthlyMortgage = loanAmount / totalMonths;
-        firstMonthInterest = 0;
         firstMonthPrincipal = monthlyMortgage;
-        totalInterest = 0;
       } else {
         const factor = Math.pow(1 + monthlyRate, totalMonths);
         monthlyMortgage = (loanAmount * monthlyRate * factor) / (factor - 1);
@@ -645,7 +486,6 @@ export default function App() {
       }
     }
 
-    // 計算每月攤分固定開支
     const mgmtMonthly = Math.max(0, Number(expenses.managementFee) || 0);
     const ratesMonthly =
       expenses.ratesFreq === 'quarterly'
@@ -670,7 +510,6 @@ export default function App() {
 
     const totalMonthlyOutflow = monthlyMortgage + totalFixedExpenses;
 
-    // 計算雙方比例與金額
     const mortgagePctA = Math.min(100, Math.max(0, Number(splitConfig.mortgageSplitA) || 0));
     const mortgagePctB = 100 - mortgagePctA;
 
@@ -688,17 +527,12 @@ export default function App() {
     const totalShareA = mortgageShareA + expenseShareA;
     const totalShareB = mortgageShareB + expenseShareB;
 
-    // 動態計算現金回贈預估 (銀行回贈% + 額外獎賞% + 固定現金獎賞，以基本貸款額計算)
-    const bRebatePct = Math.max(0, Number(bankRebatePercent) || 0);
-    const eBonusPct = Math.max(0, Number(brokerBonusPercent) || 0);
-    const fBonus = Math.max(0, Number(fixedCashBonus) || 0);
-
-    const bankRebate2Pct = baseLoanAmount * (bRebatePct / 100);
-    const brokerBonus032Pct = baseLoanAmount * (eBonusPct / 100);
-    const onlineBonus = fBonus;
+    const bankRebate2Pct = baseLoanAmount * ((Math.max(0, Number(bankRebatePercent) || 0)) / 100);
+    const brokerBonus032Pct = baseLoanAmount * ((Math.max(0, Number(brokerBonusPercent) || 0)) / 100);
+    const onlineBonus = Math.max(0, Number(fixedCashBonus) || 0);
     const totalEstimatedRebate = bankRebate2Pct + brokerBonus032Pct + onlineBonus;
 
-    // Mortgage Link 儲蓄計息與慳息抵銷計算 (存款上限一般為總貸款額之 50%)
+    // Mortgage Link 計息
     const maxMortgageLinkCap = loanAmount * 0.5;
     const rawDepA = Math.max(0, Number(mortgageLinkConfig?.depositA) || 0);
     const rawDepB = Math.max(0, Number(mortgageLinkConfig?.depositB) || 0);
@@ -738,11 +572,9 @@ export default function App() {
       firstMonthInterest,
       firstMonthPrincipal,
       totalInterest,
-      mgmtMonthly,
       ratesMonthly,
       govRentMonthly,
       fireInsMonthly,
-      customMonthly,
       totalFixedExpenses,
       totalMonthlyOutflow,
       mortgagePctA,
@@ -756,13 +588,8 @@ export default function App() {
       totalShareA,
       totalShareB,
       maxMortgageLinkCap,
-      rawDepA,
-      rawDepB,
       totalRawDeposit,
       isOverCap,
-      effectiveDepA,
-      effectiveDepB,
-      effectiveTotalDeposit,
       mlMonthlyInterestA,
       mlMonthlyInterestB,
       mlMonthlyInterestTotal,
@@ -771,13 +598,13 @@ export default function App() {
       netShareBAfterML,
       netTotalOutflowAfterML
     };
-  }, [formSettings]);
+  }, [settings]);
 
   // ==========================================
-  // 一次性買樓開支與回贈對數計算引擎
+  // 6. 首期與回贈對數計算
   // ==========================================
   const upfrontSummary = useMemo(() => {
-    const items = formSettings.upfrontItems || [];
+    const items = settings.upfrontItems || [];
     let totalExpenses = 0;
     let totalRebates = 0;
     let actualNetPaidA = 0;
@@ -793,7 +620,6 @@ export default function App() {
       const pctB = 100 - pctA;
 
       if (item.type === 'rebate') {
-        // 回贈/退款：誰代收了回贈，相當於扣減了他的淨墊支；同時雙方按比例享有回贈扣減
         totalRebates += amt;
         actualNetPaidA -= pA;
         actualNetPaidB -= pB;
@@ -809,7 +635,6 @@ export default function App() {
     });
 
     const netTotalCost = totalExpenses - totalRebates;
-    // 差額：正數代表實際付出多於應付份額（別人欠他錢）；負數代表出少了（要補回給對方）
     const balanceA = actualNetPaidA - targetNetShareA;
     const balanceB = actualNetPaidB - targetNetShareB;
 
@@ -824,12 +649,10 @@ export default function App() {
       balanceA,
       balanceB
     };
-  }, [formSettings.upfrontItems]);
+  }, [settings.upfrontItems]);
 
-  // 一次性開支項目增刪改
   const handleAddUpfrontItem = (type = 'expense') => {
-    setIsDirty(true);
-    setFormSettings((prev) => ({
+    updateSettingsWithAutoSave((prev) => ({
       ...prev,
       upfrontItems: [
         ...(prev.upfrontItems || []),
@@ -847,13 +670,11 @@ export default function App() {
   };
 
   const handleUpdateUpfrontItem = (id, field, value) => {
-    setIsDirty(true);
-    setFormSettings((prev) => ({
+    updateSettingsWithAutoSave((prev) => ({
       ...prev,
       upfrontItems: (prev.upfrontItems || []).map((item) => {
         if (item.id !== id) return item;
         const updated = { ...item, [field]: value };
-        // 若修改總金額，且原本 B 未填寫，自動將 B 設為剩餘差額方便輸入
         if (field === 'amount') {
           const total = Math.max(0, Number(value) || 0);
           const pA = Math.min(total, Math.max(0, Number(updated.paidByA) || 0));
@@ -872,18 +693,15 @@ export default function App() {
   };
 
   const handleRemoveUpfrontItem = (id) => {
-    setIsDirty(true);
-    setFormSettings((prev) => ({
+    updateSettingsWithAutoSave((prev) => ({
       ...prev,
       upfrontItems: (prev.upfrontItems || []).filter((item) => item.id !== id)
     }));
   };
 
-  // 一鍵將計算機預估回贈同步到一次性對數表
   const handleSyncEstimatedRebateToUpfront = () => {
-    setIsDirty(true);
     const rebateAmt = Math.round(calculation.totalEstimatedRebate);
-    setFormSettings((prev) => {
+    updateSettingsWithAutoSave((prev) => {
       const items = [...(prev.upfrontItems || [])];
       const existingRebateIdx = items.findIndex((i) => i.type === 'rebate');
       if (existingRebateIdx >= 0) {
@@ -907,131 +725,14 @@ export default function App() {
       }
       return { ...prev, upfrontItems: items };
     });
-    showToast(`已將預估回贈 ${formatHKD(rebateAmt, 0)} 套入對數表！記得按儲存同步`);
+    showToast(`已帶入預估回贈 ${formatHKD(rebateAmt, 0)} 並自動儲存！`);
   };
 
   // ==========================================
-  // 一鍵匯出 Excel / CSV 報表
+  // 7. 自訂固定項目與每月供款記錄
   // ==========================================
-  const handleExportRecordsCSV = () => {
-    if (filteredRecords.length === 0) {
-      showToast('目前沒有可匯出的供款記錄', 'error');
-      return;
-    }
-
-    const payerA = formSettings.splitConfig.payerAName || '成員 A';
-    const payerB = formSettings.splitConfig.payerBName || '成員 B';
-
-    const headers = [
-      '年份',
-      '月份',
-      '每月總開支 (HKD)',
-      '按揭供款 (HKD)',
-      '償還本金 (HKD)',
-      '利息支出 (HKD)',
-      '固定雜費 (HKD)',
-      '額外調整 (HKD)',
-      '調整原因',
-      `${payerA} 分攤比例 (%)`,
-      `${payerA} 應夾金額 (HKD)`,
-      `${payerA} 過數狀態`,
-      `${payerB} 分攤比例 (%)`,
-      `${payerB} 應夾金額 (HKD)`,
-      `${payerB} 過數狀態`,
-      '備註'
-    ];
-
-    const escapeCsv = (val) => {
-      const str = String(val ?? '');
-      if (str.includes(',') || str.includes('"') || str.includes('\n')) {
-        return `"${str.replace(/"/g, '""')}"`;
-      }
-      return str;
-    };
-
-    const rows = filteredRecords.map((r) => [
-      r.year,
-      r.month,
-      Number(r.totalAmount || 0).toFixed(2),
-      Number(r.mortgageAmount || 0).toFixed(2),
-      Number(r.principalAmount || 0).toFixed(2),
-      Number(r.interestAmount || 0).toFixed(2),
-      Number(r.fixedExpenseAmount || 0).toFixed(2),
-      Number(r.extraAdjustment || 0).toFixed(2),
-      r.adjustmentNote || '',
-      r.mortgagePctA ?? 50,
-      Number(r.shareA || 0).toFixed(2),
-      r.paidA ? '已過數' : '未過數',
-      100 - Number(r.mortgagePctA ?? 50),
-      Number(r.shareB || 0).toFixed(2),
-      r.paidB ? '已過數' : '未過數',
-      r.remarks || ''
-    ]);
-
-    // 加入累計總結列
-    rows.push([]);
-    rows.push([
-      '累計總計',
-      `共 ${filteredRecords.length} 期`,
-      filteredRecords.reduce((s, r) => s + Number(r.totalAmount || 0), 0).toFixed(2),
-      filteredRecords.reduce((s, r) => s + Number(r.mortgageAmount || 0), 0).toFixed(2),
-      filteredRecords.reduce((s, r) => s + Number(r.principalAmount || 0), 0).toFixed(2),
-      filteredRecords.reduce((s, r) => s + Number(r.interestAmount || 0), 0).toFixed(2),
-      filteredRecords.reduce((s, r) => s + Number(r.fixedExpenseAmount || 0), 0).toFixed(2),
-      filteredRecords.reduce((s, r) => s + Number(r.extraAdjustment || 0), 0).toFixed(2),
-      '',
-      '',
-      filteredRecords.reduce((s, r) => s + Number(r.shareA || 0), 0).toFixed(2),
-      '',
-      '',
-      filteredRecords.reduce((s, r) => s + Number(r.shareB || 0), 0).toFixed(2),
-      '',
-      ''
-    ]);
-
-    // 加上 UTF-8 BOM (\uFEFF) 確保 Microsoft Excel 開啟中文完全不會亂碼
-    const csvContent =
-      '\uFEFF' +
-      [headers.map(escapeCsv).join(','), ...rows.map((row) => row.map(escapeCsv).join(','))].join(
-        '\n'
-      );
-
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    const yearSuffix = filterYear === 'ALL' ? '全部年份' : `${filterYear}年`;
-    link.href = url;
-    link.setAttribute(
-      'download',
-      `${formSettings.ledgerName || '供樓夾錢帳本'}_${yearSuffix}_供款報表.csv`
-    );
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-
-    showToast(`已成功匯出「${yearSuffix}」Excel / CSV 報表！`);
-  };
-
-  // 更新表單欄位輔助函式
-  const updateSettingField = (path, value) => {
-    setIsDirty(true);
-    setFormSettings((prev) => {
-      const next = JSON.parse(JSON.stringify(prev));
-      const keys = path.split('.');
-      let obj = next;
-      for (let i = 0; i < keys.length - 1; i++) {
-        obj = obj[keys[i]];
-      }
-      obj[keys[keys.length - 1]] = value;
-      return next;
-    });
-  };
-
-  // 新增自訂固定開支
   const handleAddCustomExpense = () => {
-    setIsDirty(true);
-    setFormSettings((prev) => ({
+    updateSettingsWithAutoSave((prev) => ({
       ...prev,
       expenses: {
         ...prev.expenses,
@@ -1044,8 +745,7 @@ export default function App() {
   };
 
   const handleUpdateCustomExpense = (id, field, val) => {
-    setIsDirty(true);
-    setFormSettings((prev) => ({
+    updateSettingsWithAutoSave((prev) => ({
       ...prev,
       expenses: {
         ...prev.expenses,
@@ -1057,8 +757,7 @@ export default function App() {
   };
 
   const handleRemoveCustomExpense = (id) => {
-    setIsDirty(true);
-    setFormSettings((prev) => ({
+    updateSettingsWithAutoSave((prev) => ({
       ...prev,
       expenses: {
         ...prev.expenses,
@@ -1067,37 +766,11 @@ export default function App() {
     }));
   };
 
-  // 儲存設定至雲端共享帳本
-  const handleSaveSettingsToCloud = async () => {
-    if (!activeLedgerId || !user) return;
-    setSavingSettings(true);
-    try {
-      const ledgerDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'ledgers', `ledger_${activeLedgerId}`);
-      await updateDoc(ledgerDocRef, {
-        settings: formSettings,
-        lastUpdatedBy: user.displayName || user.uid,
-        lastUpdatedAt: new Date().toISOString()
-      });
-      setIsDirty(false);
-      showToast('已同步最新供款與分攤設定給所有成員！');
-    } catch (err) {
-      console.error('Save settings error:', err);
-      showToast('儲存失敗，請檢查網絡連線', 'error');
-    } finally {
-      setSavingSettings(false);
-    }
-  };
-
-  // ==========================================
-  // 每月夾錢記錄功能
-  // ==========================================
-  // 打開「記錄本月供款」彈窗並自動帶入下一個應記錄月份
   const openNewRecordModal = () => {
     const now = new Date();
     let targetYear = now.getFullYear();
     let targetMonth = now.getMonth() + 1;
 
-    // 若已有記錄，推測最新記錄的下一個月
     if (records.length > 0) {
       const latest = records[0];
       if (latest.month === 12) {
@@ -1109,10 +782,9 @@ export default function App() {
       }
     }
 
-    // 根據已供期數估算當期本金與利息拆解
     const paidInstallments = records.length;
     const monthlyRate = calculation.effectiveAnnualRate / 100 / 12;
-    const totalMonths = (Number(formSettings.loanTermYears) || 30) * 12;
+    const totalMonths = (Number(settings.loanTermYears) || 30) * 12;
     let remainingBalance = calculation.loanAmount;
 
     if (monthlyRate > 0 && calculation.monthlyMortgage > 0) {
@@ -1135,8 +807,8 @@ export default function App() {
       fixedExpenseAmount: Math.round(calculation.totalFixedExpenses * 100) / 100,
       extraAdjustment: 0,
       adjustmentNote: '',
-      payerAName: formSettings.splitConfig.payerAName,
-      payerBName: formSettings.splitConfig.payerBName,
+      payerAName: settings.splitConfig.payerAName,
+      payerBName: settings.splitConfig.payerBName,
       mortgagePctA: calculation.mortgagePctA,
       expensePctA: calculation.expensePctA,
       paidA: false,
@@ -1146,7 +818,6 @@ export default function App() {
     setShowRecordModal(true);
   };
 
-  // 計算彈窗內即時金額
   const draftTotals = useMemo(() => {
     if (!recordDraft) return null;
     const mAmt = Number(recordDraft.mortgageAmount) || 0;
@@ -1157,7 +828,6 @@ export default function App() {
     const mPctA = Number(recordDraft.mortgagePctA) || 0;
     const ePctA = Number(recordDraft.expensePctA) || 0;
 
-    // 額外一次性調整按雜費比例分攤
     const shareA = mAmt * (mPctA / 100) + (fAmt + extra) * (ePctA / 100);
     const shareB = total - shareA;
 
@@ -1168,12 +838,10 @@ export default function App() {
     };
   }, [recordDraft]);
 
-  // 提交每月供款記錄到 Firestore
   const handleCreateRecord = async (e) => {
     e.preventDefault();
-    if (!activeLedgerId || !user || !recordDraft || !draftTotals) return;
+    if (!user || !recordDraft || !draftTotals) return;
 
-    // 檢查是否已有重複年月
     const exists = records.some(
       (r) => r.year === Number(recordDraft.year) && r.month === Number(recordDraft.month)
     );
@@ -1184,7 +852,16 @@ export default function App() {
 
     setSubmittingRecord(true);
     try {
-      const recordsColRef = collection(db, 'artifacts', appId, 'public', 'data', 'ledgers', `ledger_${activeLedgerId}`, 'records');
+      const recordsColRef = collection(
+        db,
+        'artifacts',
+        appId,
+        'public',
+        'data',
+        'ledgers',
+        COUPLE_LEDGER_DOC_ID,
+        'records'
+      );
       await addDoc(recordsColRef, {
         year: Number(recordDraft.year),
         month: Number(recordDraft.month),
@@ -1202,77 +879,64 @@ export default function App() {
         shareA: draftTotals.shareA,
         shareB: draftTotals.shareB,
         paidA: Boolean(recordDraft.paidA),
-        paidAAt: recordDraft.paidA ? new Date().toISOString() : null,
-        paidABy: recordDraft.paidA ? (user.displayName || '成員') : null,
         paidB: Boolean(recordDraft.paidB),
-        paidBAt: recordDraft.paidB ? new Date().toISOString() : null,
-        paidBBy: recordDraft.paidB ? (user.displayName || '成員') : null,
         remarks: recordDraft.remarks || '',
-        createdAt: new Date().toISOString(),
-        createdBy: user.displayName || user.uid
+        createdAt: new Date().toISOString()
       });
 
       setShowRecordModal(false);
-      showToast(`已成功記錄 ${recordDraft.year}年${recordDraft.month}月 供款！`);
+      showToast(`已記錄 ${recordDraft.year}年${recordDraft.month}月 供款！`);
     } catch (err) {
       console.error('Add record error:', err);
-      showToast('新增記錄失敗，請重試', 'error');
+      showToast('新增記錄失敗：' + err.message, 'error');
     } finally {
       setSubmittingRecord(false);
     }
   };
 
-  // 切換成員過數狀態 (Paid / Unpaid)
   const handleTogglePaymentStatus = async (record, payerKey) => {
-    if (!activeLedgerId || !user) return;
+    if (!user) return;
     try {
-      const recordDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'ledgers', `ledger_${activeLedgerId}`, 'records', record.id);
-      const isCurrentlyPaid = record[payerKey];
-      const nextState = !isCurrentlyPaid;
-      const actorName = user.displayName || '成員';
-
-      const updatePayload =
-        payerKey === 'paidA'
-          ? {
-              paidA: nextState,
-              paidAAt: nextState ? new Date().toISOString() : null,
-              paidABy: nextState ? actorName : null
-            }
-          : {
-              paidB: nextState,
-              paidBAt: nextState ? new Date().toISOString() : null,
-              paidBBy: nextState ? actorName : null
-            };
-
-      await updateDoc(recordDocRef, updatePayload);
-      showToast(
-        nextState
-          ? `已標記為「已過數」`
-          : `已重設為「未過數」`
+      const recordDocRef = doc(
+        db,
+        'artifacts',
+        appId,
+        'public',
+        'data',
+        'ledgers',
+        COUPLE_LEDGER_DOC_ID,
+        'records',
+        record.id
       );
+      const nextState = !record[payerKey];
+      await updateDoc(recordDocRef, { [payerKey]: nextState });
+      showToast(nextState ? '已標記為「已過數」✓' : '已重設為「未過數」');
     } catch (err) {
-      console.error('Toggle payment error:', err);
-      showToast('更新狀態失敗', 'error');
+      showToast('更新狀態失敗：' + err.message, 'error');
     }
   };
 
-  // 刪除記錄 (需二次確認 UI)
-  const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const handleDeleteRecord = async (recordId) => {
-    if (!activeLedgerId) return;
     try {
-      const recordDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'ledgers', `ledger_${activeLedgerId}`, 'records', recordId);
+      const recordDocRef = doc(
+        db,
+        'artifacts',
+        appId,
+        'public',
+        'data',
+        'ledgers',
+        COUPLE_LEDGER_DOC_ID,
+        'records',
+        recordId
+      );
       await deleteDoc(recordDocRef);
       setConfirmDeleteId(null);
       showToast('已刪除該月份記錄');
     } catch (err) {
-      showToast('刪除失敗', 'error');
+      showToast('刪除失敗：' + err.message, 'error');
     }
   };
 
-  // ==========================================
-  // 累計統計數據
-  // ==========================================
   const cumulativeStats = useMemo(() => {
     let totalRecorded = 0;
     let totalMortgagePaid = 0;
@@ -1328,264 +992,95 @@ export default function App() {
     return records.filter((r) => r.year === Number(filterYear));
   }, [records, filterYear]);
 
-  const copyInviteCode = () => {
-    if (!activeLedgerId) return;
-    navigator.clipboard?.writeText(activeLedgerId);
-    setCopiedCode(true);
-    showToast(`已複製邀請碼：${activeLedgerId}`);
-    setTimeout(() => setCopiedCode(false), 2500);
-  };
+  const handleExportRecordsCSV = () => {
+    if (filteredRecords.length === 0) {
+      showToast('目前沒有可匯出的供款記錄', 'error');
+      return;
+    }
 
-  const handleShareAppToFriends = () => {
-    const shareText = `推薦呢個「供樓夾錢共享帳本」App 畀你！可以自己入銀行按揭 Plan（自動計埋 1個月 HIBOR 同鎖息上限）、管理費差餉地租火險按比例夾錢，仲可以每個月過數打卡做 Record！`;
-    navigator.clipboard?.writeText(shareText);
-    showToast('已複製推介文案！可以直接貼上 WhatsApp / Signal Share 畀朋友');
+    const payerA = settings.splitConfig.payerAName || '男朋友';
+    const payerB = settings.splitConfig.payerBName || '女朋友';
+
+    const headers = [
+      '年份',
+      '月份',
+      '每月總開支 (HKD)',
+      '按揭供款 (HKD)',
+      '償還本金 (HKD)',
+      '利息支出 (HKD)',
+      '固定雜費 (HKD)',
+      '額外調整 (HKD)',
+      '調整原因',
+      `${payerA} 比例 (%)`,
+      `${payerA} 應夾 (HKD)`,
+      `${payerA} 狀態`,
+      `${payerB} 比例 (%)`,
+      `${payerB} 應夾 (HKD)`,
+      `${payerB} 狀態`,
+      '備註'
+    ];
+
+    const escapeCsv = (val) => {
+      const str = String(val ?? '');
+      if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+        return `"${str.replace(/"/g, '""')}"`;
+      }
+      return str;
+    };
+
+    const rows = filteredRecords.map((r) => [
+      r.year,
+      r.month,
+      Number(r.totalAmount || 0).toFixed(2),
+      Number(r.mortgageAmount || 0).toFixed(2),
+      Number(r.principalAmount || 0).toFixed(2),
+      Number(r.interestAmount || 0).toFixed(2),
+      Number(r.fixedExpenseAmount || 0).toFixed(2),
+      Number(r.extraAdjustment || 0).toFixed(2),
+      r.adjustmentNote || '',
+      r.mortgagePctA ?? 50,
+      Number(r.shareA || 0).toFixed(2),
+      r.paidA ? '已過數' : '未過數',
+      100 - Number(r.mortgagePctA ?? 50),
+      Number(r.shareB || 0).toFixed(2),
+      r.paidB ? '已過數' : '未過數',
+      r.remarks || ''
+    ]);
+
+    const csvContent =
+      '\uFEFF' +
+      [headers.map(escapeCsv).join(','), ...rows.map((row) => row.map(escapeCsv).join(','))].join(
+        '\n'
+      );
+
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const yearSuffix = filterYear === 'ALL' ? '全部年份' : `${filterYear}年`;
+    link.href = url;
+    link.setAttribute('download', `${settings.ledgerName || '供樓夾錢帳本'}_${yearSuffix}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    showToast('已匯出 Excel / CSV 報表！');
   };
 
   // ==========================================
-  // 畫面渲染 1：載入中
+  // 首次載入中畫面
   // ==========================================
-  if (authLoading) {
+  if (initialLoading) {
     return (
       <div className="min-h-screen bg-slate-50 flex flex-col items-center justify-center p-4">
-        <div className="w-12 h-12 border-4 border-emerald-600 border-t-transparent rounded-full animate-spin mb-4" />
-        <p className="text-slate-600 font-medium">正在連線至供樓帳本系統...</p>
+        <div className="w-11 h-11 border-4 border-emerald-600 border-t-transparent rounded-full animate-spin mb-3" />
+        <p className="text-slate-600 font-semibold text-sm">正在同步你哋嘅專屬供樓帳本...</p>
       </div>
     );
   }
-
-  // ==========================================
-  // 畫面渲染 2：未登入畫面 (Google 登入)
-  // ==========================================
-  if (!user) {
-    return (
-      <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-950 flex items-center justify-center p-4">
-        <div className="max-w-md w-full bg-white rounded-3xl shadow-2xl overflow-hidden border border-slate-100">
-          <div className="bg-emerald-600 p-8 text-white text-center relative overflow-hidden">
-            <div className="w-16 h-16 bg-white/20 backdrop-blur-sm rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-inner">
-              <Home className="w-9 h-9 text-white" />
-            </div>
-            <h1 className="text-2xl font-bold tracking-tight">供樓夾錢共享帳本</h1>
-            <p className="text-emerald-100 text-sm mt-2">
-              按揭計算・固定開支攤分・多人即時過數記錄
-            </p>
-          </div>
-
-          <div className="p-8 space-y-6">
-            <div className="space-y-3 text-sm text-slate-600">
-              <div className="flex items-start gap-3">
-                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
-                <span>支援按揭本息計算，連同管理費、差餉、地租、火險一併攤分</span>
-              </div>
-              <div className="flex items-start gap-3">
-                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
-                <span>手動設定固定百分比，自動計出每人每月應夾金額</span>
-              </div>
-              <div className="flex items-start gap-3">
-                <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
-                <span>伴侶或家人各自用 Google 帳號登入，共同編輯與過數打卡</span>
-              </div>
-            </div>
-
-            {authError && (
-              <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-amber-800 text-xs flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
-                <span>{authError}</span>
-              </div>
-            )}
-
-            <div className="space-y-3">
-              <button
-                onClick={handleGoogleSignIn}
-                className="w-full py-3.5 px-4 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-xl shadow-md transition flex items-center justify-center gap-3 cursor-pointer"
-              >
-                <svg className="w-5 h-5" viewBox="0 0 24 24">
-                  <path
-                    fill="#EA4335"
-                    d="M12 5c1.6 0 3 .6 4.1 1.6l3.1-3.1C17.3 1.7 14.8 1 12 1 7.4 1 3.5 3.6 1.6 7.4l3.7 2.8C6.2 7.2 8.9 5 12 5z"
-                  />
-                  <path
-                    fill="#4285F4"
-                    d="M23.5 12.3c0-.8-.1-1.7-.2-2.5H12v4.8h6.5c-.3 1.5-1.1 2.8-2.4 3.6l3.7 2.9c2.2-2 3.7-5 3.7-8.8z"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M5.3 14.8c-.2-.8-.4-1.6-.4-2.5s.2-1.7.4-2.5L1.6 7C.6 9 0 11.2 0 13.5s.6 4.5 1.6 6.5l3.7-2.8z"
-                  />
-                  <path
-                    fill="#34A853"
-                    d="M12 24c3.2 0 6-1.1 8-3l-3.7-2.9c-1.1.7-2.5 1.2-4.3 1.2-3.1 0-5.8-2.1-6.7-5l-3.7 2.8C3.5 21.4 7.4 24 12 24z"
-                  />
-                </svg>
-                使用 Google 帳號登入
-              </button>
-
-              <button
-                onClick={handleGuestSignIn}
-                className="w-full py-3 px-4 bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium rounded-xl transition flex items-center justify-center gap-2 text-sm cursor-pointer"
-              >
-                <LogIn className="w-4 h-4" />
-                訪客模式快速體驗
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // ==========================================
-  // 畫面渲染 3：已登入但尚未建立或加入帳本
-  // ==========================================
-  if (!activeLedgerId) {
-    return (
-      <div className="min-h-screen bg-slate-50 flex flex-col">
-        {/* 頂部導航列 */}
-        <header className="bg-white border-b border-slate-200 px-4 py-3">
-          <div className="max-w-4xl mx-auto flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 bg-emerald-600 rounded-xl flex items-center justify-center text-white">
-                <Home className="w-5 h-5" />
-              </div>
-              <span className="font-bold text-slate-800 text-lg">供樓夾錢帳本</span>
-            </div>
-            <div className="flex items-center gap-3">
-              <div className="flex items-center gap-2">
-                {user.photoURL ? (
-                  <img src={user.photoURL} alt="avatar" className="w-8 h-8 rounded-full border border-slate-200" />
-                ) : (
-                  <div className="w-8 h-8 rounded-full bg-emerald-100 text-emerald-700 font-bold flex items-center justify-center text-sm">
-                    {(user.displayName || 'U')[0]}
-                  </div>
-                )}
-                <span className="text-sm font-medium text-slate-700 hidden sm:inline">
-                  {user.displayName || '訪客用戶'}
-                </span>
-              </div>
-              <button
-                onClick={handleSignOut}
-                className="p-2 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition cursor-pointer"
-                title="登出"
-              >
-                <LogOut className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        </header>
-
-        {/* 建立 / 加入帳本卡片 */}
-        <main className="flex-1 flex items-center justify-center p-4">
-          <div className="max-w-3xl w-full space-y-6">
-            <div className="text-center space-y-2">
-              <h2 className="text-2xl font-bold text-slate-800">歡迎！請選擇建立或加入共享帳本</h2>
-              <p className="text-slate-500 text-sm">
-                建立帳本後，只要將 6 位數邀請碼傳給伴侶或家人，雙方即可在各自手機或電腦同步查看與記錄。
-              </p>
-            </div>
-
-            {onboardingError && (
-              <div className="p-4 bg-red-50 border border-red-200 rounded-2xl text-red-700 text-sm flex items-center gap-2">
-                <AlertCircle className="w-5 h-5 shrink-0" />
-                <span>{onboardingError}</span>
-              </div>
-            )}
-
-            <div className="grid md:grid-cols-2 gap-6">
-              {/* 建立新帳本 */}
-              <form
-                onSubmit={handleCreateLedger}
-                className="bg-white p-6 rounded-3xl shadow-sm border border-slate-200 flex flex-col justify-between space-y-6"
-              >
-                <div className="space-y-4">
-                  <div className="w-12 h-12 bg-emerald-100 text-emerald-600 rounded-2xl flex items-center justify-center">
-                    <Plus className="w-6 h-6" />
-                  </div>
-                  <div>
-                    <h3 className="text-lg font-bold text-slate-800">建立全新供樓帳本</h3>
-                    <p className="text-slate-500 text-xs mt-1">
-                      設定物業按揭與固定開支，系統將自動產生專屬邀請碼。
-                    </p>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1.5">
-                      帳本名稱
-                    </label>
-                    <input
-                      type="text"
-                      value={newLedgerName}
-                      onChange={(e) => setNewLedgerName(e.target.value)}
-                      placeholder="例如：太古城安樂窩供樓帳本"
-                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                      required
-                    />
-                  </div>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={onboardingBusy}
-                  className="w-full py-3 px-4 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-semibold rounded-xl shadow-sm transition flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <span>建立帳本並開始計算</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-              </form>
-
-              {/* 加入現有帳本 */}
-              <form
-                onSubmit={handleJoinLedger}
-                className="bg-white p-6 rounded-3xl shadow-sm border border-slate-200 flex flex-col justify-between space-y-6"
-              >
-                <div className="space-y-4">
-                  <div className="w-12 h-12 bg-blue-100 text-blue-600 rounded-2xl flex items-center justify-center">
-                    <UserPlus className="w-6 h-6" />
-                  </div>
-                  <div>
-                    <h3 className="text-lg font-bold text-slate-800">輸入邀請碼加入帳本</h3>
-                    <p className="text-slate-500 text-xs mt-1">
-                      如果伴侶或家人已經建立了帳本，請輸入 6 位數邀請碼加入。
-                    </p>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-600 mb-1.5">
-                      6 位數帳本邀請碼
-                    </label>
-                    <input
-                      type="text"
-                      maxLength={6}
-                      value={joinCodeInput}
-                      onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
-                      placeholder="例如：HK8829"
-                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono tracking-widest uppercase focus:outline-none focus:ring-2 focus:ring-blue-500"
-                      required
-                    />
-                  </div>
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={onboardingBusy}
-                  className="w-full py-3 px-4 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white font-semibold rounded-xl shadow-sm transition flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <span>加入共享帳本</span>
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-              </form>
-            </div>
-          </div>
-        </main>
-      </div>
-    );
-  }
-
-  // ==========================================
-  // 畫面渲染 4：主應用程式 (計算機 + 每月記錄 + 成員設定)
-  // ==========================================
-  const membersList = ledgerData?.members ? Object.values(ledgerData.members) : [];
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800 pb-24 md:pb-12">
-      {/* 全域提示 Toast */}
+      {/* Toast 提示 */}
       {toast && (
         <div
           className={`fixed bottom-20 md:bottom-6 right-4 left-4 md:left-auto md:w-96 z-50 px-4 py-3 rounded-2xl shadow-lg border flex items-center gap-3 transition-all ${
@@ -1603,6 +1098,14 @@ export default function App() {
         </div>
       )}
 
+      {/* Firebase 權限異常提示橫幅 */}
+      {dbErrorMsg && (
+        <div className="bg-red-600 text-white px-4 py-2.5 text-xs sm:text-sm font-medium flex items-center justify-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{dbErrorMsg}</span>
+        </div>
+      )}
+
       {/* 頂部導航列 */}
       <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
         <div className="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
@@ -1611,18 +1114,30 @@ export default function App() {
               <Home className="w-5 h-5" />
             </div>
             <div className="min-w-0">
-              <h1 className="font-bold text-slate-900 text-base sm:text-lg truncate">
-                {formSettings.ledgerName || '供樓夾錢帳本'}
-              </h1>
-              <div className="flex items-center gap-2 text-xs text-slate-500">
-                <span>邀請碼：</span>
-                <button
-                  onClick={copyInviteCode}
-                  className="inline-flex items-center gap-1 font-mono font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 px-2 py-0.5 rounded-md transition cursor-pointer"
-                >
-                  {activeLedgerId}
-                  {copiedCode ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                </button>
+              <input
+                type="text"
+                value={settings.ledgerName}
+                onChange={(e) => updateSettingField('ledgerName', e.target.value)}
+                className="font-bold text-slate-900 text-base sm:text-lg bg-transparent border-b border-transparent hover:border-slate-300 focus:border-emerald-500 focus:outline-none truncate max-w-[200px] sm:max-w-xs"
+                title="點擊可直接修改帳本標題"
+              />
+              <div className="flex items-center gap-1.5 text-xs">
+                {syncStatus === 'saving' ? (
+                  <span className="text-amber-600 font-semibold flex items-center gap-1">
+                    <CloudUpload className="w-3.5 h-3.5 animate-pulse" />
+                    正在自動儲存至雲端...
+                  </span>
+                ) : syncStatus === 'error' ? (
+                  <span className="text-red-600 font-semibold flex items-center gap-1">
+                    <AlertCircle className="w-3.5 h-3.5" />
+                    雲端同步異常
+                  </span>
+                ) : (
+                  <span className="text-emerald-600 font-semibold flex items-center gap-1">
+                    <Cloud className="w-3.5 h-3.5" />
+                    已自動儲存並同步雙方手機
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -1631,7 +1146,7 @@ export default function App() {
           <nav className="hidden md:flex items-center bg-slate-100 p-1 rounded-xl">
             <button
               onClick={() => setActiveTab('calculator')}
-              className={`px-3.5 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-1.5 cursor-pointer ${
+              className={`px-4 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-1.5 cursor-pointer ${
                 activeTab === 'calculator'
                   ? 'bg-white text-emerald-700 shadow-sm'
                   : 'text-slate-600 hover:text-slate-900'
@@ -1642,7 +1157,7 @@ export default function App() {
             </button>
             <button
               onClick={() => setActiveTab('upfront')}
-              className={`px-3.5 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-1.5 cursor-pointer ${
+              className={`px-4 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-1.5 cursor-pointer ${
                 activeTab === 'upfront'
                   ? 'bg-white text-emerald-700 shadow-sm'
                   : 'text-slate-600 hover:text-slate-900'
@@ -1653,7 +1168,7 @@ export default function App() {
             </button>
             <button
               onClick={() => setActiveTab('records')}
-              className={`px-3.5 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-1.5 cursor-pointer ${
+              className={`px-4 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-1.5 cursor-pointer ${
                 activeTab === 'records'
                   ? 'bg-white text-emerald-700 shadow-sm'
                   : 'text-slate-600 hover:text-slate-900'
@@ -1667,58 +1182,17 @@ export default function App() {
                 </span>
               )}
             </button>
-            <button
-              onClick={() => setActiveTab('members')}
-              className={`px-3.5 py-2 rounded-lg text-sm font-semibold transition flex items-center gap-1.5 cursor-pointer ${
-                activeTab === 'members'
-                  ? 'bg-white text-emerald-700 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Users className="w-4 h-4" />
-              成員 ({membersList.length})
-            </button>
           </nav>
 
-          {/* 右側成員頭像、分享與登出 */}
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              onClick={handleShareAppToFriends}
-              className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer"
-              title="複製推薦訊息分享給朋友"
-            >
-              <Share2 className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Share 畀朋友</span>
-            </button>
-            <div className="hidden sm:flex -space-x-2 mr-1">
-              {membersList.slice(0, 4).map((m) =>
-                m.photoURL ? (
-                  <img
-                    key={m.uid}
-                    src={m.photoURL}
-                    alt={m.name}
-                    title={m.name}
-                    className="w-8 h-8 rounded-full border-2 border-white object-cover"
-                  />
-                ) : (
-                  <div
-                    key={m.uid}
-                    title={m.name}
-                    className="w-8 h-8 rounded-full border-2 border-white bg-emerald-600 text-white text-xs font-bold flex items-center justify-center"
-                  >
-                    {(m.name || 'M')[0]}
-                  </div>
-                )
-              )}
-            </div>
-            <button
-              onClick={handleSignOut}
-              className="p-2 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-xl transition cursor-pointer"
-              title="登出帳號"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
-          </div>
+          {/* 右側快速記錄按鈕 */}
+          <button
+            onClick={openNewRecordModal}
+            className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold rounded-xl shadow-xs transition flex items-center gap-1.5 shrink-0 cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span className="hidden sm:inline">記錄本月供款</span>
+            <span className="sm:hidden">記帳</span>
+          </button>
         </div>
       </header>
 
@@ -1726,7 +1200,7 @@ export default function App() {
       <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 z-30 flex items-center justify-around py-2 px-1">
         <button
           onClick={() => setActiveTab('calculator')}
-          className={`flex flex-col items-center gap-1 py-1 px-2 rounded-xl text-[11px] font-semibold transition ${
+          className={`flex flex-col items-center gap-1 py-1 px-4 rounded-xl text-xs font-semibold transition ${
             activeTab === 'calculator' ? 'text-emerald-600' : 'text-slate-500'
           }`}
         >
@@ -1735,7 +1209,7 @@ export default function App() {
         </button>
         <button
           onClick={() => setActiveTab('upfront')}
-          className={`flex flex-col items-center gap-1 py-1 px-2 rounded-xl text-[11px] font-semibold transition ${
+          className={`flex flex-col items-center gap-1 py-1 px-4 rounded-xl text-xs font-semibold transition ${
             activeTab === 'upfront' ? 'text-emerald-600' : 'text-slate-500'
           }`}
         >
@@ -1744,55 +1218,25 @@ export default function App() {
         </button>
         <button
           onClick={() => setActiveTab('records')}
-          className={`flex flex-col items-center gap-1 py-1 px-2 rounded-xl text-[11px] font-semibold transition relative ${
+          className={`flex flex-col items-center gap-1 py-1 px-4 rounded-xl text-xs font-semibold transition relative ${
             activeTab === 'records' ? 'text-emerald-600' : 'text-slate-500'
           }`}
         >
           <CalendarCheck className="w-5 h-5" />
           <span>每月記錄</span>
           {records.length > 0 && (
-            <span className="absolute top-0.5 right-1 w-4 h-4 bg-emerald-600 text-white text-[10px] rounded-full flex items-center justify-center">
+            <span className="absolute top-0.5 right-2 w-4 h-4 bg-emerald-600 text-white text-[10px] rounded-full flex items-center justify-center">
               {records.length}
             </span>
           )}
         </button>
-        <button
-          onClick={() => setActiveTab('members')}
-          className={`flex flex-col items-center gap-1 py-1 px-2 rounded-xl text-[11px] font-semibold transition ${
-            activeTab === 'members' ? 'text-emerald-600' : 'text-slate-500'
-          }`}
-        >
-          <Users className="w-5 h-5" />
-          <span>帳本成員</span>
-        </button>
       </nav>
 
-      {/* 未儲存變更浮動提醒條 */}
-      {isDirty && (activeTab === 'calculator' || activeTab === 'upfront') && (
-        <div className="bg-amber-50 border-b border-amber-200 px-4 py-2.5 sticky top-[65px] z-20">
-          <div className="max-w-6xl mx-auto flex items-center justify-between gap-3">
-            <span className="text-xs sm:text-sm text-amber-800 font-medium flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-amber-600 shrink-0" />
-              你已修改計算參數、儲蓄金額或分攤明細，記得儲存以同步給所有帳本成員。
-            </span>
-            <button
-              onClick={handleSaveSettingsToCloud}
-              disabled={savingSettings}
-              className="px-4 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-xs sm:text-sm font-semibold rounded-xl shadow-sm transition flex items-center gap-1.5 shrink-0 cursor-pointer"
-            >
-              <Save className="w-3.5 h-3.5" />
-              {savingSettings ? '同步中...' : '儲存並同步'}
-            </button>
-          </div>
-        </div>
-      )}
-
       {/* ==========================================
-          分頁一：供款計算與設定 (Calculator & Settings)
+          分頁一：供款計算與儲蓄
       ========================================== */}
       {activeTab === 'calculator' && (
         <main className="max-w-6xl mx-auto px-4 pt-6 space-y-6">
-          {/* 頂部即時總覽儀表板 */}
           <section className="bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-950 rounded-3xl p-6 sm:p-8 text-white shadow-xl">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
               <div className="space-y-2">
@@ -1822,23 +1266,22 @@ export default function App() {
                     <strong className="text-amber-300">
                       {calculation.effectiveAnnualRate.toFixed(2)}%
                     </strong>
-                    {formSettings.rateMode === 'hibor_cap' && (
+                    {settings.rateMode === 'hibor_cap' && (
                       <span className="text-xs text-slate-400 ml-1">
-                        ({calculation.isCapTriggered ? '已啟動鎖息上限' : 'H按低於封頂'})
+                        ({calculation.isCapTriggered ? '鎖息上限' : 'H按低於封頂'})
                       </span>
                     )}
                   </span>
                 </div>
               </div>
 
-              {/* 雙方每月應夾金額卡片 */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 lg:min-w-[420px]">
                 <div className="bg-white/10 backdrop-blur-md border border-white/15 rounded-2xl p-4">
                   <div className="flex items-center justify-between text-xs text-emerald-300 font-semibold mb-1">
-                    <span className="truncate">{formSettings.splitConfig.payerAName}</span>
+                    <span className="truncate">{settings.splitConfig.payerAName}</span>
                     <span className="bg-emerald-500/20 px-2 py-0.5 rounded-md">
                       {calculation.mortgagePctA}%
-                      {formSettings.splitConfig.separateSplits && ` / ${calculation.expensePctA}%`}
+                      {settings.splitConfig.separateSplits && ` / ${calculation.expensePctA}%`}
                     </span>
                   </div>
                   <div className="text-2xl font-bold text-white">
@@ -1858,10 +1301,10 @@ export default function App() {
 
                 <div className="bg-white/10 backdrop-blur-md border border-white/15 rounded-2xl p-4">
                   <div className="flex items-center justify-between text-xs text-sky-300 font-semibold mb-1">
-                    <span className="truncate">{formSettings.splitConfig.payerBName}</span>
+                    <span className="truncate">{settings.splitConfig.payerBName}</span>
                     <span className="bg-sky-500/20 px-2 py-0.5 rounded-md">
                       {calculation.mortgagePctB}%
-                      {formSettings.splitConfig.separateSplits && ` / ${calculation.expensePctB}%`}
+                      {settings.splitConfig.separateSplits && ` / ${calculation.expensePctB}%`}
                     </span>
                   </div>
                   <div className="text-2xl font-bold text-white">
@@ -1881,34 +1324,22 @@ export default function App() {
               </div>
             </div>
 
-            {/* 快捷操作按鈕列 */}
             <div className="mt-6 pt-5 border-t border-white/10 flex flex-wrap items-center justify-between gap-3">
               <div className="text-xs text-slate-300">
-                首期需準備：<strong className="text-white">{formatHKD(calculation.downPaymentAmount, 0)}</strong>（{formSettings.downPaymentPercent}%）｜全期總利息約：<strong className="text-white">{formatHKD(calculation.totalInterest, 0)}</strong>
+                首期需準備：<strong className="text-white">{formatHKD(calculation.downPaymentAmount, 0)}</strong>（{settings.downPaymentPercent}%）｜全期總利息約：<strong className="text-white">{formatHKD(calculation.totalInterest, 0)}</strong>
               </div>
-              <div className="flex items-center gap-3">
-                <button
-                  onClick={handleSaveSettingsToCloud}
-                  disabled={savingSettings}
-                  className="px-4 py-2 bg-white/15 hover:bg-white/25 text-white text-xs sm:text-sm font-semibold rounded-xl transition flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Save className="w-4 h-4" />
-                  {savingSettings ? '儲存中...' : '儲存設定'}
-                </button>
-                <button
-                  onClick={openNewRecordModal}
-                  className="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs sm:text-sm font-bold rounded-xl shadow-md transition flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" />
-                  一鍵記錄本月供款
-                </button>
-              </div>
+              <button
+                onClick={openNewRecordModal}
+                className="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs sm:text-sm font-bold rounded-xl shadow-md transition flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                一鍵記錄本月供款
+              </button>
             </div>
           </section>
 
-          {/* 詳細設定三欄網格 */}
           <div className="grid lg:grid-cols-12 gap-6">
-            {/* 左欄：按揭參數計算機 */}
+            {/* 左欄：按揭參數 */}
             <div className="lg:col-span-5 bg-white rounded-3xl p-6 shadow-sm border border-slate-200 space-y-5">
               <div className="flex items-center gap-2.5 border-b border-slate-100 pb-4">
                 <div className="w-9 h-9 bg-emerald-100 text-emerald-700 rounded-xl flex items-center justify-center">
@@ -1916,21 +1347,20 @@ export default function App() {
                 </div>
                 <div>
                   <h2 className="font-bold text-slate-800">1. 銀行與按揭參數</h2>
-                  <p className="text-xs text-slate-500">自由輸入承造銀行與按揭 Plan 條件</p>
+                  <p className="text-xs text-slate-500">修改任何數字會自動儲存並同步</p>
                 </div>
               </div>
 
               <div className="space-y-4">
-                {/* 自由輸入銀行名稱 + 快捷大細P預設 */}
                 <div className="space-y-2">
                   <label className="block text-xs font-semibold text-slate-600">
-                    承造按揭銀行名稱（可自由輸入）
+                    承造按揭銀行名稱
                   </label>
                   <input
                     type="text"
-                    value={formSettings.bankName || ''}
+                    value={settings.bankName || ''}
                     onChange={(e) => updateSettingField('bankName', e.target.value)}
-                    placeholder="例如：滙豐 HSBC、中銀 BOCHK、東亞 BEA、恒生..."
+                    placeholder="例如：滙豐 HSBC、中銀 BOCHK、東亞 BEA..."
                     className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                   />
                   <div className="flex flex-wrap gap-1.5 pt-0.5">
@@ -1949,7 +1379,7 @@ export default function App() {
                           updateSettingField('primeRate', preset.p);
                         }}
                         className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition cursor-pointer ${
-                          formSettings.bankName === preset.name
+                          settings.bankName === preset.name
                             ? 'bg-emerald-600 text-white'
                             : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
                         }`}
@@ -1963,14 +1393,14 @@ export default function App() {
                 <div>
                   <label className="flex justify-between text-xs font-semibold text-slate-600 mb-1.5">
                     <span>物業成交價 (HKD)</span>
-                    <span className="text-emerald-700">{(formSettings.propertyPrice / 10000).toFixed(0)} 萬</span>
+                    <span className="text-emerald-700">{(settings.propertyPrice / 10000).toFixed(0)} 萬</span>
                   </label>
                   <div className="relative">
                     <span className="absolute left-3.5 top-2.5 text-slate-400 text-sm">$</span>
                     <input
                       type="number"
                       step="10000"
-                      value={formSettings.propertyPrice}
+                      value={settings.propertyPrice}
                       onChange={(e) => updateSettingField('propertyPrice', Number(e.target.value))}
                       className="w-full pl-8 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     />
@@ -1987,7 +1417,7 @@ export default function App() {
                       step="1"
                       min="0"
                       max="100"
-                      value={formSettings.downPaymentPercent}
+                      value={settings.downPaymentPercent}
                       onChange={(e) => updateSettingField('downPaymentPercent', Number(e.target.value))}
                       className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     />
@@ -1997,18 +1427,17 @@ export default function App() {
                       按揭成數 / 貸款額
                     </label>
                     <div className="px-3.5 py-2.5 bg-emerald-50/70 border border-emerald-100 rounded-xl text-sm font-bold text-emerald-800 truncate">
-                      {100 - formSettings.downPaymentPercent}% ({formatHKD(calculation.loanAmount, 0)})
+                      {100 - settings.downPaymentPercent}% ({formatHKD(calculation.loanAmount, 0)})
                     </div>
                   </div>
                 </div>
 
-                {/* H按 (HIBOR) 與 鎖息上限 (P按封頂) 智能利率設定區 */}
                 <div className="p-4 bg-emerald-50/70 border border-emerald-200 rounded-2xl space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
                       <TrendingDown className="w-4 h-4 text-emerald-700" />
                       <span className="text-xs font-bold text-emerald-950">
-                        按揭利率計算模式
+                        按揭利率模式
                       </span>
                     </div>
                     <div className="flex bg-white p-0.5 rounded-lg border border-emerald-200 text-xs">
@@ -2016,7 +1445,7 @@ export default function App() {
                         type="button"
                         onClick={() => updateSettingField('rateMode', 'hibor_cap')}
                         className={`px-2.5 py-1 rounded-md font-semibold transition cursor-pointer ${
-                          formSettings.rateMode === 'hibor_cap'
+                          settings.rateMode === 'hibor_cap'
                             ? 'bg-emerald-600 text-white'
                             : 'text-slate-600 hover:text-slate-900'
                         }`}
@@ -2027,7 +1456,7 @@ export default function App() {
                         type="button"
                         onClick={() => updateSettingField('rateMode', 'manual')}
                         className={`px-2.5 py-1 rounded-md font-semibold transition cursor-pointer ${
-                          formSettings.rateMode === 'manual'
+                          settings.rateMode === 'manual'
                             ? 'bg-emerald-600 text-white'
                             : 'text-slate-600 hover:text-slate-900'
                         }`}
@@ -2037,21 +1466,20 @@ export default function App() {
                     </div>
                   </div>
 
-                  {formSettings.rateMode === 'hibor_cap' ? (
+                  {settings.rateMode === 'hibor_cap' ? (
                     <div className="space-y-3">
-                      {/* 自動抓取 1個月 HIBOR 按鈕列 */}
                       <div className="flex items-center justify-between gap-2 bg-white px-3 py-2 rounded-xl border border-emerald-100">
                         <div className="text-[11px] text-slate-600">
                           <span className="font-semibold text-slate-800 block">
-                            1個月 HIBOR 拆息自動追蹤
+                            1個月 HIBOR 拆息
                           </span>
                           <span className="text-slate-400">
-                            {formSettings.hiborUpdatedAt || '點擊右側更新最新拆息'}
+                            {settings.hiborUpdatedAt || '點擊右側更新最新拆息'}
                           </span>
                         </div>
                         <button
                           type="button"
-                          onClick={() => fetchLatestHiborFromHKMA(false)}
+                          onClick={fetchLatestHiborFromHKMA}
                           disabled={fetchingHibor}
                           className="px-2.5 py-1.5 bg-emerald-100 hover:bg-emerald-200 text-emerald-800 text-xs font-bold rounded-lg transition flex items-center gap-1 shrink-0 cursor-pointer"
                         >
@@ -2060,7 +1488,6 @@ export default function App() {
                         </button>
                       </div>
 
-                      {/* 1M HIBOR 與 加幅 */}
                       <div className="grid grid-cols-2 gap-2.5">
                         <div>
                           <label className="block text-[11px] font-semibold text-slate-600 mb-1">
@@ -2069,7 +1496,7 @@ export default function App() {
                           <input
                             type="number"
                             step="0.01"
-                            value={formSettings.hibor1M}
+                            value={settings.hibor1M}
                             onChange={(e) => updateSettingField('hibor1M', Number(e.target.value))}
                             className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-900"
                           />
@@ -2081,23 +1508,22 @@ export default function App() {
                           <input
                             type="number"
                             step="0.05"
-                            value={formSettings.hiborSpread}
+                            value={settings.hiborSpread}
                             onChange={(e) => updateSettingField('hiborSpread', Number(e.target.value))}
                             className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-900"
                           />
                         </div>
                       </div>
 
-                      {/* 銀行最優惠利率 P 與 鎖息減幅 */}
                       <div className="grid grid-cols-2 gap-2.5">
                         <div>
                           <label className="block text-[11px] font-semibold text-slate-600 mb-1 truncate">
-                            {formSettings.bankName || '銀行'}最優惠利率 P (%)
+                            {settings.bankName || '銀行'} P (%)
                           </label>
                           <input
                             type="number"
                             step="0.125"
-                            value={formSettings.primeRate}
+                            value={settings.primeRate}
                             onChange={(e) => updateSettingField('primeRate', Number(e.target.value))}
                             className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-900"
                           />
@@ -2109,18 +1535,17 @@ export default function App() {
                           <input
                             type="number"
                             step="0.05"
-                            value={formSettings.primeSpread}
+                            value={settings.primeSpread}
                             onChange={(e) => updateSettingField('primeSpread', Number(e.target.value))}
                             className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-sm font-bold text-slate-900"
                           />
                         </div>
                       </div>
 
-                      {/* 即時雙軌比較結果 */}
                       <div className="bg-white rounded-xl p-3 border border-emerald-200/80 space-y-1.5 text-xs">
                         <div className="flex justify-between">
                           <span className="text-slate-500">
-                            H按實計 ({formSettings.hibor1M}% + {formSettings.hiborSpread}%)：
+                            H按實計 ({settings.hibor1M}% + {settings.hiborSpread}%)：
                           </span>
                           <span
                             className={`font-bold ${
@@ -2132,7 +1557,7 @@ export default function App() {
                         </div>
                         <div className="flex justify-between">
                           <span className="text-slate-500">
-                            鎖息上限 ({formSettings.primeRate}% {formSettings.primeSpread >= 0 ? `+${formSettings.primeSpread}` : formSettings.primeSpread}%)：
+                            鎖息上限 ({settings.primeRate}% {settings.primeSpread >= 0 ? `+${settings.primeSpread}` : settings.primeSpread}%)：
                           </span>
                           <span
                             className={`font-bold ${
@@ -2148,13 +1573,6 @@ export default function App() {
                             {calculation.effectiveAnnualRate.toFixed(2)}%
                           </span>
                         </div>
-                        <p className="text-[11px] text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded-lg">
-                          {calculation.isCapTriggered
-                            ? `目前拆息較高，已自動啟動「鎖息上限」保障，封頂只供 ${calculation.calculatedCapRate.toFixed(2)}%！`
-                            : `恭喜！目前 1個月 HIBOR 處於低位，按息比鎖息上限慳了 ${(
-                                calculation.calculatedCapRate - calculation.calculatedHiborRate
-                              ).toFixed(2)}%！`}
-                        </p>
                       </div>
                     </div>
                   ) : (
@@ -2167,7 +1585,7 @@ export default function App() {
                         step="0.05"
                         min="0"
                         max="20"
-                        value={formSettings.interestRate}
+                        value={settings.interestRate}
                         onChange={(e) => updateSettingField('interestRate', Number(e.target.value))}
                         className="w-full px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500"
                       />
@@ -2175,14 +1593,13 @@ export default function App() {
                   )}
                 </div>
 
-                {/* 還款年期與高成數按保加借選項 */}
                 <div className="space-y-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1.5">
                       還款年期 (年)
                     </label>
                     <select
-                      value={formSettings.loanTermYears}
+                      value={settings.loanTermYears}
                       onChange={(e) => updateSettingField('loanTermYears', Number(e.target.value))}
                       className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     >
@@ -2194,33 +1611,29 @@ export default function App() {
                     </select>
                   </div>
 
-                  {/* 若按揭成數 > 70%，顯示按揭保險費加借計算 */}
                   {calculation.ltvPct > 70 && (
                     <div className="p-3 bg-amber-50/70 border border-amber-200/80 rounded-2xl space-y-2 text-xs">
-                      <div className="flex items-center justify-between">
-                        <label className="inline-flex items-center gap-2 font-bold text-amber-950 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={Boolean(formSettings.includeMipInLoan)}
-                            onChange={(e) => updateSettingField('includeMipInLoan', e.target.checked)}
-                            className="rounded text-emerald-600"
-                          />
-                          <span>將按揭保險費加借入貸款額 ({calculation.ltvPct}%按保)</span>
-                        </label>
-                      </div>
+                      <label className="inline-flex items-center gap-2 font-bold text-amber-950 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(settings.includeMipInLoan)}
+                          onChange={(e) => updateSettingField('includeMipInLoan', e.target.checked)}
+                          className="rounded text-emerald-600"
+                        />
+                        <span>將按揭保險費加借入貸款額 ({calculation.ltvPct}%按保)</span>
+                      </label>
                       <div className="flex items-center justify-between text-amber-800">
-                        <span>預估折實按保費 ({formSettings.mipDiscountPercent || 65}折)：</span>
+                        <span>預估折實按保費 ({settings.mipDiscountPercent || 65}折)：</span>
                         <span className="font-bold">+{formatHKD(calculation.estimatedMipFee, 0)}</span>
                       </div>
                     </div>
                   )}
 
-                  {/* 現金回贈與獎賞參數設定 (可自由調整) */}
                   <div className="p-3.5 bg-slate-50 border border-slate-200/80 rounded-2xl space-y-2.5">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
                         <Gift className="w-3.5 h-3.5 text-emerald-600" />
-                        銀行回贈與獎賞設定 (可自訂)
+                        銀行回贈與獎賞設定
                       </span>
                       <span className="text-xs font-extrabold text-emerald-700">
                         共 {formatHKD(calculation.totalEstimatedRebate, 0)}
@@ -2235,7 +1648,7 @@ export default function App() {
                           type="number"
                           step="0.05"
                           min="0"
-                          value={formSettings.bankRebatePercent ?? 2.0}
+                          value={settings.bankRebatePercent ?? 2.0}
                           onChange={(e) =>
                             updateSettingField('bankRebatePercent', Number(e.target.value))
                           }
@@ -2250,7 +1663,7 @@ export default function App() {
                           type="number"
                           step="0.01"
                           min="0"
-                          value={formSettings.brokerBonusPercent ?? 0.32}
+                          value={settings.brokerBonusPercent ?? 0.32}
                           onChange={(e) =>
                             updateSettingField('brokerBonusPercent', Number(e.target.value))
                           }
@@ -2265,7 +1678,7 @@ export default function App() {
                           type="number"
                           step="100"
                           min="0"
-                          value={formSettings.fixedCashBonus ?? 300}
+                          value={settings.fixedCashBonus ?? 300}
                           onChange={(e) =>
                             updateSettingField('fixedCashBonus', Number(e.target.value))
                           }
@@ -2276,7 +1689,6 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* 首期供款本息拆解小卡片 */}
                 <div className="bg-slate-50 rounded-2xl p-4 border border-slate-100 space-y-2">
                   <div className="flex justify-between items-center text-sm">
                     <span className="text-slate-600 font-medium">每月按揭供款</span>
@@ -2311,7 +1723,7 @@ export default function App() {
               </div>
             </div>
 
-            {/* 中欄：其他固定房屋開支 */}
+            {/* 右欄：固定雜費、情侶比例與 Mortgage Link */}
             <div className="lg:col-span-7 space-y-6">
               <div className="bg-white rounded-3xl p-6 shadow-sm border border-slate-200 space-y-5">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-4">
@@ -2333,7 +1745,6 @@ export default function App() {
                 </div>
 
                 <div className="grid sm:grid-cols-2 gap-4">
-                  {/* 管理費 */}
                   <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-100 space-y-2">
                     <div className="flex justify-between items-center">
                       <label className="text-xs font-bold text-slate-700">管理費 (每月)</label>
@@ -2343,19 +1754,18 @@ export default function App() {
                       <span className="absolute left-3 top-2 text-slate-400 text-sm">$</span>
                       <input
                         type="number"
-                        value={formSettings.expenses.managementFee}
+                        value={settings.expenses.managementFee}
                         onChange={(e) => updateSettingField('expenses.managementFee', Number(e.target.value))}
                         className="w-full pl-7 pr-3 py-1.5 bg-white border border-slate-200 rounded-xl text-sm font-semibold"
                       />
                     </div>
                   </div>
 
-                  {/* 差餉 */}
                   <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-100 space-y-2">
                     <div className="flex justify-between items-center">
                       <label className="text-xs font-bold text-slate-700">差餉</label>
                       <select
-                        value={formSettings.expenses.ratesFreq}
+                        value={settings.expenses.ratesFreq}
                         onChange={(e) => updateSettingField('expenses.ratesFreq', e.target.value)}
                         className="text-[11px] bg-white border border-slate-200 rounded-lg px-2 py-0.5 text-slate-600 font-medium"
                       >
@@ -2368,12 +1778,12 @@ export default function App() {
                         <span className="absolute left-3 top-2 text-slate-400 text-sm">$</span>
                         <input
                           type="number"
-                          value={formSettings.expenses.ratesInput}
+                          value={settings.expenses.ratesInput}
                           onChange={(e) => updateSettingField('expenses.ratesInput', Number(e.target.value))}
                           className="w-full pl-7 pr-3 py-1.5 bg-white border border-slate-200 rounded-xl text-sm font-semibold"
                         />
                       </div>
-                      {formSettings.expenses.ratesFreq === 'quarterly' && (
+                      {settings.expenses.ratesFreq === 'quarterly' && (
                         <span className="text-xs text-slate-500 shrink-0">
                           ≈ {formatHKD(calculation.ratesMonthly, 0)}/月
                         </span>
@@ -2381,12 +1791,11 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* 地租 */}
                   <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-100 space-y-2">
                     <div className="flex justify-between items-center">
                       <label className="text-xs font-bold text-slate-700">地租</label>
                       <select
-                        value={formSettings.expenses.govRentFreq}
+                        value={settings.expenses.govRentFreq}
                         onChange={(e) => updateSettingField('expenses.govRentFreq', e.target.value)}
                         className="text-[11px] bg-white border border-slate-200 rounded-lg px-2 py-0.5 text-slate-600 font-medium"
                       >
@@ -2399,12 +1808,12 @@ export default function App() {
                         <span className="absolute left-3 top-2 text-slate-400 text-sm">$</span>
                         <input
                           type="number"
-                          value={formSettings.expenses.govRentInput}
+                          value={settings.expenses.govRentInput}
                           onChange={(e) => updateSettingField('expenses.govRentInput', Number(e.target.value))}
                           className="w-full pl-7 pr-3 py-1.5 bg-white border border-slate-200 rounded-xl text-sm font-semibold"
                         />
                       </div>
-                      {formSettings.expenses.govRentFreq === 'quarterly' && (
+                      {settings.expenses.govRentFreq === 'quarterly' && (
                         <span className="text-xs text-slate-500 shrink-0">
                           ≈ {formatHKD(calculation.govRentMonthly, 0)}/月
                         </span>
@@ -2412,12 +1821,11 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* 火險 */}
                   <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-100 space-y-2">
                     <div className="flex justify-between items-center">
                       <label className="text-xs font-bold text-slate-700">火險</label>
                       <select
-                        value={formSettings.expenses.fireInsuranceFreq}
+                        value={settings.expenses.fireInsuranceFreq}
                         onChange={(e) => updateSettingField('expenses.fireInsuranceFreq', e.target.value)}
                         className="text-[11px] bg-white border border-slate-200 rounded-lg px-2 py-0.5 text-slate-600 font-medium"
                       >
@@ -2430,12 +1838,12 @@ export default function App() {
                         <span className="absolute left-3 top-2 text-slate-400 text-sm">$</span>
                         <input
                           type="number"
-                          value={formSettings.expenses.fireInsuranceInput}
+                          value={settings.expenses.fireInsuranceInput}
                           onChange={(e) => updateSettingField('expenses.fireInsuranceInput', Number(e.target.value))}
                           className="w-full pl-7 pr-3 py-1.5 bg-white border border-slate-200 rounded-xl text-sm font-semibold"
                         />
                       </div>
-                      {formSettings.expenses.fireInsuranceFreq === 'annually' && (
+                      {settings.expenses.fireInsuranceFreq === 'annually' && (
                         <span className="text-xs text-slate-500 shrink-0">
                           ≈ {formatHKD(calculation.fireInsMonthly, 0)}/月
                         </span>
@@ -2444,10 +1852,9 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* 自訂其他每月固定項目 */}
                 <div className="pt-2 space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-slate-600">其他自訂每月固定項目（如寬頻、家居保、水電煤預算）</span>
+                    <span className="text-xs font-bold text-slate-600">其他自訂每月固定項目（如寬頻、家居保、水電煤）</span>
                     <button
                       type="button"
                       onClick={handleAddCustomExpense}
@@ -2458,7 +1865,7 @@ export default function App() {
                     </button>
                   </div>
 
-                  {(formSettings.expenses.customItems || []).map((item) => (
+                  {(settings.expenses.customItems || []).map((item) => (
                     <div key={item.id} className="flex items-center gap-2">
                       <input
                         type="text"
@@ -2488,7 +1895,7 @@ export default function App() {
                 </div>
               </div>
 
-              {/* 3. 手動設定固定分攤百分比 */}
+              {/* 3. 情侶夾錢比例設定 */}
               <div className="bg-white rounded-3xl p-6 shadow-sm border border-slate-200 space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4">
                   <div className="flex items-center gap-2.5">
@@ -2496,15 +1903,15 @@ export default function App() {
                       <PieChart className="w-5 h-5" />
                     </div>
                     <div>
-                      <h2 className="font-bold text-slate-800">3. 手動設定固定百分比夾錢比例</h2>
-                      <p className="text-xs text-slate-500">拖動滑桿或直接輸入雙方承擔百分比</p>
+                      <h2 className="font-bold text-slate-800">3. 情侶夾錢比例設定</h2>
+                      <p className="text-xs text-slate-500">可自由修改稱呼及承擔百分比</p>
                     </div>
                   </div>
 
                   <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600 cursor-pointer bg-slate-100 px-3 py-1.5 rounded-xl">
                     <input
                       type="checkbox"
-                      checked={formSettings.splitConfig.separateSplits}
+                      checked={settings.splitConfig.separateSplits}
                       onChange={(e) => updateSettingField('splitConfig.separateSplits', e.target.checked)}
                       className="rounded text-emerald-600 focus:ring-emerald-500"
                     />
@@ -2512,43 +1919,41 @@ export default function App() {
                   </label>
                 </div>
 
-                {/* 成員顯示名稱設定 */}
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      成員 A 顯示名稱
+                      成員 A 稱呼
                     </label>
                     <input
                       type="text"
-                      value={formSettings.splitConfig.payerAName}
+                      value={settings.splitConfig.payerAName}
                       onChange={(e) => updateSettingField('splitConfig.payerAName', e.target.value)}
                       className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold"
                     />
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      成員 B 顯示名稱
+                      成員 B 稱呼
                     </label>
                     <input
                       type="text"
-                      value={formSettings.splitConfig.payerBName}
+                      value={settings.splitConfig.payerBName}
                       onChange={(e) => updateSettingField('splitConfig.payerBName', e.target.value)}
                       className="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold"
                     />
                   </div>
                 </div>
 
-                {/* 主要比例滑桿 (按揭 / 全部開支) */}
                 <div className="p-4 bg-slate-50 rounded-2xl border border-slate-100 space-y-3">
                   <div className="flex items-center justify-between text-xs font-bold">
                     <span className="text-emerald-700">
-                      {formSettings.splitConfig.payerAName}：{calculation.mortgagePctA}%
+                      {settings.splitConfig.payerAName}：{calculation.mortgagePctA}%
                     </span>
                     <span className="text-slate-500">
-                      {formSettings.splitConfig.separateSplits ? '按揭供款比例' : '所有開支統一比例'}
+                      {settings.splitConfig.separateSplits ? '按揭供款比例' : '所有開支統一比例'}
                     </span>
                     <span className="text-sky-700">
-                      {formSettings.splitConfig.payerBName}：{calculation.mortgagePctB}%
+                      {settings.splitConfig.payerBName}：{calculation.mortgagePctB}%
                     </span>
                   </div>
 
@@ -2557,7 +1962,7 @@ export default function App() {
                     min="0"
                     max="100"
                     step="1"
-                    value={formSettings.splitConfig.mortgageSplitA}
+                    value={settings.splitConfig.mortgageSplitA}
                     onChange={(e) => updateSettingField('splitConfig.mortgageSplitA', Number(e.target.value))}
                     className="w-full accent-emerald-600 cursor-pointer"
                   />
@@ -2568,7 +1973,7 @@ export default function App() {
                         type="number"
                         min="0"
                         max="100"
-                        value={formSettings.splitConfig.mortgageSplitA}
+                        value={settings.splitConfig.mortgageSplitA}
                         onChange={(e) =>
                           updateSettingField(
                             'splitConfig.mortgageSplitA',
@@ -2580,7 +1985,6 @@ export default function App() {
                       <span className="text-xs text-slate-500">%</span>
                     </div>
 
-                    {/* 常用快捷比例按鈕 */}
                     <div className="flex items-center gap-1.5">
                       {[50, 60, 70, 80].map((preset) => (
                         <button
@@ -2588,7 +1992,7 @@ export default function App() {
                           type="button"
                           onClick={() => updateSettingField('splitConfig.mortgageSplitA', preset)}
                           className={`px-2 py-1 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                            formSettings.splitConfig.mortgageSplitA === preset
+                            settings.splitConfig.mortgageSplitA === preset
                               ? 'bg-emerald-600 text-white'
                               : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
                           }`}
@@ -2603,7 +2007,7 @@ export default function App() {
                         type="number"
                         min="0"
                         max="100"
-                        value={100 - formSettings.splitConfig.mortgageSplitA}
+                        value={100 - settings.splitConfig.mortgageSplitA}
                         onChange={(e) =>
                           updateSettingField(
                             'splitConfig.mortgageSplitA',
@@ -2617,16 +2021,15 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* 獨立雜費比例滑桿 (若開啟分開設定) */}
-                {formSettings.splitConfig.separateSplits && (
+                {settings.splitConfig.separateSplits && (
                   <div className="p-4 bg-blue-50/50 rounded-2xl border border-blue-100 space-y-3">
                     <div className="flex items-center justify-between text-xs font-bold">
                       <span className="text-emerald-700">
-                        {formSettings.splitConfig.payerAName}：{calculation.expensePctA}%
+                        {settings.splitConfig.payerAName}：{calculation.expensePctA}%
                       </span>
                       <span className="text-blue-700">管理費、差餉、地租及火險比例</span>
                       <span className="text-sky-700">
-                        {formSettings.splitConfig.payerBName}：{calculation.expensePctB}%
+                        {settings.splitConfig.payerBName}：{calculation.expensePctB}%
                       </span>
                     </div>
 
@@ -2635,7 +2038,7 @@ export default function App() {
                       min="0"
                       max="100"
                       step="1"
-                      value={formSettings.splitConfig.expenseSplitA}
+                      value={settings.splitConfig.expenseSplitA}
                       onChange={(e) => updateSettingField('splitConfig.expenseSplitA', Number(e.target.value))}
                       className="w-full accent-blue-600 cursor-pointer"
                     />
@@ -2651,25 +2054,24 @@ export default function App() {
                       <PiggyBank className="w-5 h-5" />
                     </div>
                     <div>
-                      <h2 className="font-bold text-slate-800">4. Mortgage Link 每日／每月儲蓄計息機</h2>
+                      <h2 className="font-bold text-slate-800">4. Mortgage Link 儲蓄計息機</h2>
                       <p className="text-xs text-slate-500">
-                        享同按息 <strong>{calculation.effectiveAnnualRate.toFixed(2)}%</strong> 活期派息（存款上限 50% 貸款額：{formatHKD(calculation.maxMortgageLinkCap, 0)}）
+                        享同按息 <strong>{calculation.effectiveAnnualRate.toFixed(2)}%</strong> 活期派息（上限：{formatHKD(calculation.maxMortgageLinkCap, 0)}）
                       </p>
                     </div>
                   </div>
                   <div className="text-right">
-                    <span className="text-xs text-slate-400 block">每月合共派息慳息</span>
+                    <span className="text-xs text-slate-400 block">每月合共派息</span>
                     <span className="font-extrabold text-emerald-700 text-base">
                       +{formatHKD(calculation.mlMonthlyInterestTotal, 0)} / 月
                     </span>
                   </div>
                 </div>
 
-                {/* 雙方存款金額輸入 */}
                 <div className="grid sm:grid-cols-2 gap-4">
                   <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-100 space-y-2">
                     <label className="block text-xs font-bold text-slate-700 truncate">
-                      {formSettings.splitConfig.payerAName} 放入存款 ($)
+                      {settings.splitConfig.payerAName} 放入存款 ($)
                     </label>
                     <div className="relative">
                       <span className="absolute left-3 top-2 text-slate-400 text-sm">$</span>
@@ -2677,7 +2079,7 @@ export default function App() {
                         type="number"
                         step="10000"
                         min="0"
-                        value={formSettings.mortgageLinkConfig?.depositA ?? 0}
+                        value={settings.mortgageLinkConfig?.depositA ?? 0}
                         onChange={(e) =>
                           updateSettingField('mortgageLinkConfig.depositA', Number(e.target.value))
                         }
@@ -2694,7 +2096,7 @@ export default function App() {
 
                   <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-100 space-y-2">
                     <label className="block text-xs font-bold text-slate-700 truncate">
-                      {formSettings.splitConfig.payerBName} 放入存款 ($)
+                      {settings.splitConfig.payerBName} 放入存款 ($)
                     </label>
                     <div className="relative">
                       <span className="absolute left-3 top-2 text-slate-400 text-sm">$</span>
@@ -2702,7 +2104,7 @@ export default function App() {
                         type="number"
                         step="10000"
                         min="0"
-                        value={formSettings.mortgageLinkConfig?.depositB ?? 0}
+                        value={settings.mortgageLinkConfig?.depositB ?? 0}
                         onChange={(e) =>
                           updateSettingField('mortgageLinkConfig.depositB', Number(e.target.value))
                         }
@@ -2722,12 +2124,11 @@ export default function App() {
                   <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-800 flex items-center gap-2">
                     <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
                     <span>
-                      兩人合計存款（{formatHKD(calculation.totalRawDeposit, 0)}）已超過貸款額 50% 上限（{formatHKD(calculation.maxMortgageLinkCap, 0)}），超出部分將按一般活期儲蓄息率計算。
+                      兩人合計存款（{formatHKD(calculation.totalRawDeposit, 0)}）已超過貸款額 50% 上限（{formatHKD(calculation.maxMortgageLinkCap, 0)}），超出部分按一般活期計算。
                     </span>
                   </div>
                 )}
 
-                {/* 每日 / 每月派息與淨供樓負擔總結條 */}
                 <div className="bg-emerald-50/70 border border-emerald-200/80 rounded-2xl p-4 grid grid-cols-3 gap-3 text-center">
                   <div>
                     <span className="text-[11px] text-slate-500 block">每日賺取高息</span>
@@ -2752,9 +2153,7 @@ export default function App() {
             </div>
           </div>
 
-          {/* ==========================================
-              新手必讀：H按 + 鎖息上限「點睇點計？」教學指南
-          ========================================== */}
+          {/* 新手必讀教學區 */}
           <section className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
             <button
               type="button"
@@ -2767,11 +2166,8 @@ export default function App() {
                 </div>
                 <div>
                   <h2 className="font-bold text-sm sm:text-base">
-                    新手必讀：H按（HIBOR）與{formSettings.bankName || '銀行'}鎖息上限（P {formSettings.primeSpread >= 0 ? `+${formSettings.primeSpread}` : formSettings.primeSpread}%）點睇點計？
+                    新手必讀：H按、鎖息上限（P {settings.primeSpread >= 0 ? `+${settings.primeSpread}` : settings.primeSpread}%）、現金回贈及 Mortgage Link 點睇點計？
                   </h2>
-                  <p className="text-xs text-slate-300">
-                    結合你目前輸入的 {formatHKD(calculation.baseLoanAmount, 0)} 貸款額，一文睇清供樓息率、現金回贈及 Mortgage Link 計法
-                  </p>
                 </div>
               </div>
               {showGuide ? (
@@ -2782,110 +2178,25 @@ export default function App() {
             </button>
 
             {showGuide && (
-              <div className="p-6 space-y-5 text-sm text-slate-700">
+              <div className="p-6 space-y-4 text-xs text-slate-600 leading-relaxed">
                 {hiborSourceNote && (
-                  <div className="p-3 bg-blue-50 border border-blue-200 rounded-2xl text-xs text-blue-800 flex items-center gap-2">
+                  <div className="p-3 bg-blue-50 border border-blue-200 rounded-2xl text-blue-800 flex items-center gap-2">
                     <Info className="w-4 h-4 text-blue-600 shrink-0" />
                     <span>{hiborSourceNote}</span>
                   </div>
                 )}
-
                 <div className="grid md:grid-cols-2 gap-4">
-                  {/* 教學卡片 1：點睇 1個月 HIBOR */}
-                  <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200/80 space-y-2">
-                    <div className="font-bold text-slate-900 flex items-center gap-2">
-                      <span className="w-6 h-6 rounded-full bg-emerald-600 text-white text-xs flex items-center justify-center font-bold">
-                        1
-                      </span>
-                      <span>點睇「1個月 HIBOR + {formSettings.hiborSpread}%」？</span>
-                    </div>
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                      <strong>HIBOR</strong> 係香港銀行公會每個工作日上午 11 點公佈嘅「銀行同業拆息」。你嘅 H按計劃係跟 <strong>1個月拆息</strong> 浮動，每個月供款日會按當日拆息結算：
+                  <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200/80 space-y-1.5">
+                    <div className="font-bold text-slate-900 text-sm">1. 點睇 H按 + 鎖息上限？</div>
+                    <p>
+                      系統會同時計算 <strong>1個月 HIBOR ({settings.hibor1M}%) + {settings.hiborSpread}% = {calculation.calculatedHiborRate.toFixed(2)}%</strong> 與 <strong>鎖息上限 ({settings.primeRate}% {settings.primeSpread >= 0 ? `+${settings.primeSpread}` : settings.primeSpread}% = {calculation.calculatedCapRate.toFixed(2)}%)</strong>，自動揀較低者作為生效利率。
                     </p>
-                    <div className="bg-white p-3 rounded-xl border border-slate-200 text-xs space-y-1">
-                      <div className="font-semibold text-slate-800">
-                        你嘅公式：1個月 HIBOR + {formSettings.hiborSpread}%
-                      </div>
-                      <div className="text-slate-600">
-                        • 如果 1個月 HIBOR 跌到 <strong>1.50%</strong> → 實供 <code>1.50% + {formSettings.hiborSpread}% = {(1.5 + Number(formSettings.hiborSpread || 0)).toFixed(2)}%</code>（平過封頂息！）
-                      </div>
-                      <div className="text-slate-600">
-                        • 如果 1個月 HIBOR 升到 <strong>{formSettings.hibor1M}%</strong> → <code>{formSettings.hibor1M}% + {formSettings.hiborSpread}% = {calculation.calculatedHiborRate.toFixed(2)}%</code>（高過封頂，自動轉用鎖息上限！）
-                      </div>
-                    </div>
                   </div>
-
-                  {/* 教學卡片 2：點睇 銀行 最優惠利率 P */}
-                  <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200/80 space-y-2">
-                    <div className="font-bold text-slate-900 flex items-center gap-2">
-                      <span className="w-6 h-6 rounded-full bg-emerald-600 text-white text-xs flex items-center justify-center font-bold">
-                        2
-                      </span>
-                      <span>點睇「鎖息上限（P {formSettings.primeSpread >= 0 ? `+${formSettings.primeSpread}` : formSettings.primeSpread}%）」跟足全期？</span>
-                    </div>
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                      香港銀行分為「大P（5.25%，如東亞、渣打）」同「細P（5.00%，如滙豐、中銀、恒生）」。你目前設定的<strong>{formSettings.bankName || '銀行'} P = {formSettings.primeRate}%</strong>，合約寫明「P {formSettings.primeSpread >= 0 ? `+${formSettings.primeSpread}` : formSettings.primeSpread}%」跟足全期：
+                  <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200/80 space-y-1.5">
+                    <div className="font-bold text-slate-900 text-sm">2. 現金回贈與 Mortgage Link 點計？</div>
+                    <p>
+                      按基本貸款額 <strong>{formatHKD(calculation.baseLoanAmount, 0)}</strong> 計算，預計合共回贈 <strong>{formatHKD(calculation.totalEstimatedRebate, 0)}</strong>；Mortgage Link 戶口最高可享貸款額 50%（<strong>{formatHKD(calculation.maxMortgageLinkCap, 0)}</strong>）同按息活期存款。
                     </p>
-                    <div className="bg-white p-3 rounded-xl border border-slate-200 text-xs space-y-1">
-                      <div className="font-semibold text-slate-800">
-                        目前封頂息：{formSettings.primeRate}% {formSettings.primeSpread >= 0 ? `+${formSettings.primeSpread}` : formSettings.primeSpread}% = {calculation.calculatedCapRate.toFixed(2)}%
-                      </div>
-                      <div className="text-slate-600">
-                        • <strong>全期有效</strong>：無論拆息升到 5% 定 6%，只要銀行唔加 P，你最多都只係供 <strong>{calculation.calculatedCapRate.toFixed(2)}%</strong>。
-                      </div>
-                      <div className="text-slate-600">
-                        • <strong>跟 P 浮動</strong>：日後如果銀行減 P 0.25%，你嘅封頂息就會自動跟住減 0.25%，供款即時再平！
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* 教學卡片 3：回贈與獎賞點計 */}
-                  <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200/80 space-y-2">
-                    <div className="font-bold text-slate-900 flex items-center gap-2">
-                      <span className="w-6 h-6 rounded-full bg-emerald-600 text-white text-xs flex items-center justify-center font-bold">
-                        3
-                      </span>
-                      <span>你個 Plan 嘅現金回贈點計？（以基本貸款額計）</span>
-                    </div>
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                      按你目前基本貸款額 <strong>{formatHKD(calculation.baseLoanAmount, 0)}</strong> 計算（不計加借保費）：
-                    </p>
-                    <div className="bg-white p-3 rounded-xl border border-slate-200 text-xs space-y-1">
-                      <div className="flex justify-between">
-                        <span>• {formSettings.bankName || '銀行'}現金回贈 ({formSettings.bankRebatePercent ?? 2}%)：</span>
-                        <strong>{formatHKD(calculation.bankRebate2Pct, 0)}</strong>
-                      </div>
-                      <div className="flex justify-between">
-                        <span>• 額外 / 中介獎賞 ({formSettings.brokerBonusPercent ?? 0.32}%)：</span>
-                        <strong>{formatHKD(calculation.brokerBonus032Pct, 0)}</strong>
-                      </div>
-                      <div className="flex justify-between">
-                        <span>• 固定現金獎賞（如網上申請）：</span>
-                        <strong>+{formatHKD(calculation.onlineBonus, 0)}</strong>
-                      </div>
-                      <div className="pt-1 border-t border-slate-100 flex justify-between text-emerald-700 font-bold">
-                        <span>預計合共現金回贈：</span>
-                        <span>{formatHKD(calculation.totalEstimatedRebate, 0)}</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* 教學卡片 4：Mortgage Link 慳息攻略 */}
-                  <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200/80 space-y-2">
-                    <div className="font-bold text-slate-900 flex items-center gap-2">
-                      <span className="w-6 h-6 rounded-full bg-emerald-600 text-white text-xs flex items-center justify-center font-bold">
-                        4
-                      </span>
-                      <span>Mortgage Link 高息戶口點用最著數？</span>
-                    </div>
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                      大多數銀行提供同按揭利率一樣（目前 <strong>{calculation.effectiveAnnualRate.toFixed(2)}%</strong>）嘅活期存款戶口，存款上限一般為剩餘貸款額嘅 <strong>50%</strong>（即最高可存 <strong>{formatHKD(calculation.loanAmount * 0.5, 0)}</strong>）。
-                    </p>
-                    <div className="bg-white p-3 rounded-xl border border-slate-200 text-xs space-y-1 text-slate-600">
-                      <div>
-                        • <strong>慳息計法</strong>：假設兩位將 $300,000 備用儲蓄放入戶口，每月可收息約 <strong>{formatHKD((300000 * (calculation.effectiveAnnualRate / 100)) / 12, 0)}</strong>，直接對沖供樓利息，而且隨時可提款！
-                      </div>
-                    </div>
                   </div>
                 </div>
               </div>
@@ -2895,11 +2206,10 @@ export default function App() {
       )}
 
       {/* ==========================================
-          分頁二：一次性買樓開支與回贈對數 (Upfront Costs & Rebate Split)
+          分頁二：首期與回贈對數
       ========================================== */}
       {activeTab === 'upfront' && (
         <main className="max-w-6xl mx-auto px-4 pt-6 space-y-6">
-          {/* 頂部對數總覽儀表板 */}
           <section className="bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-950 rounded-3xl p-6 sm:p-8 text-white shadow-xl">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
               <div className="space-y-2">
@@ -2921,11 +2231,10 @@ export default function App() {
                 </div>
               </div>
 
-              {/* 雙方實付 vs 應付對數結果卡片 */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 lg:min-w-[440px]">
                 <div className="bg-white/10 backdrop-blur-md border border-white/15 rounded-2xl p-4 space-y-1.5">
                   <div className="text-xs font-bold text-emerald-300 truncate">
-                    {formSettings.splitConfig.payerAName}
+                    {settings.splitConfig.payerAName}
                   </div>
                   <div className="flex justify-between text-xs text-slate-300">
                     <span>實際淨墊支：</span>
@@ -2953,7 +2262,7 @@ export default function App() {
 
                 <div className="bg-white/10 backdrop-blur-md border border-white/15 rounded-2xl p-4 space-y-1.5">
                   <div className="text-xs font-bold text-sky-300 truncate">
-                    {formSettings.splitConfig.payerBName}
+                    {settings.splitConfig.payerBName}
                   </div>
                   <div className="flex justify-between text-xs text-slate-300">
                     <span>實際淨墊支：</span>
@@ -2981,7 +2290,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* 最終找數建議橫幅 */}
             <div className="mt-6 pt-5 border-t border-white/10 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2 text-sm">
                 <ArrowLeftRight className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -2989,42 +2297,30 @@ export default function App() {
                   <span className="text-emerald-300 font-bold">雙方出資與回贈分帳已完全扯平！</span>
                 ) : upfrontSummary.balanceA > 0 ? (
                   <span>
-                    找數建議：<strong className="text-sky-300">{formSettings.splitConfig.payerBName}</strong> 應補回{' '}
+                    找數建議：<strong className="text-sky-300">{settings.splitConfig.payerBName}</strong> 應補回{' '}
                     <strong className="text-emerald-300 text-base">{formatHKD(upfrontSummary.balanceA, 0)}</strong> 畀{' '}
-                    <strong className="text-emerald-300">{formSettings.splitConfig.payerAName}</strong>
+                    <strong className="text-emerald-300">{settings.splitConfig.payerAName}</strong>
                   </span>
                 ) : (
                   <span>
-                    找數建議：<strong className="text-emerald-300">{formSettings.splitConfig.payerAName}</strong> 應補回{' '}
+                    找數建議：<strong className="text-emerald-300">{settings.splitConfig.payerAName}</strong> 應補回{' '}
                     <strong className="text-sky-300 text-base">{formatHKD(upfrontSummary.balanceB, 0)}</strong> 畀{' '}
-                    <strong className="text-sky-300">{formSettings.splitConfig.payerBName}</strong>
+                    <strong className="text-sky-300">{settings.splitConfig.payerBName}</strong>
                   </span>
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleSyncEstimatedRebateToUpfront}
-                  className="px-3.5 py-2 bg-white/15 hover:bg-white/25 text-white text-xs font-semibold rounded-xl transition flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Gift className="w-3.5 h-3.5 text-emerald-300" />
-                  帶入計算機預估回贈 ({formatHKD(calculation.totalEstimatedRebate, 0)})
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSaveSettingsToCloud}
-                  disabled={savingSettings}
-                  className="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold rounded-xl shadow-sm transition flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Save className="w-3.5 h-3.5" />
-                  {savingSettings ? '儲存中...' : '儲存對數表'}
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={handleSyncEstimatedRebateToUpfront}
+                className="px-3.5 py-2 bg-white/15 hover:bg-white/25 text-white text-xs font-semibold rounded-xl transition flex items-center gap-1.5 cursor-pointer"
+              >
+                <Gift className="w-3.5 h-3.5 text-emerald-300" />
+                帶入計算機預估回贈 ({formatHKD(calculation.totalEstimatedRebate, 0)})
+              </button>
             </div>
           </section>
 
-          {/* 一次性開支與回贈明細列表 */}
           <section className="bg-white rounded-3xl p-6 shadow-sm border border-slate-200 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
               <div>
@@ -3032,7 +2328,7 @@ export default function App() {
                   買樓一次性開支及回贈明細表
                 </h2>
                 <p className="text-xs text-slate-500">
-                  輸入每項開支（或銀行回贈）總額、雙方各自墊支（或代收）金額，以及該項目應分攤比例
+                  所有修改均自動即時儲存至雲端
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -3056,7 +2352,7 @@ export default function App() {
             </div>
 
             <div className="space-y-3">
-              {(formSettings.upfrontItems || []).map((item) => {
+              {(settings.upfrontItems || []).map((item) => {
                 const isRebate = item.type === 'rebate';
                 return (
                   <div
@@ -3113,7 +2409,7 @@ export default function App() {
 
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-500 mb-1 truncate">
-                          {formSettings.splitConfig.payerAName} {isRebate ? '代收 ($)' : '實付 ($)'}
+                          {settings.splitConfig.payerAName} {isRebate ? '代收 ($)' : '實付 ($)'}
                         </label>
                         <input
                           type="number"
@@ -3127,7 +2423,7 @@ export default function App() {
 
                       <div>
                         <label className="block text-[11px] font-semibold text-slate-500 mb-1 truncate">
-                          {formSettings.splitConfig.payerBName} {isRebate ? '代收 ($)' : '實付 ($)'}
+                          {settings.splitConfig.payerBName} {isRebate ? '代收 ($)' : '實付 ($)'}
                         </label>
                         <input
                           type="number"
@@ -3173,11 +2469,10 @@ export default function App() {
       )}
 
       {/* ==========================================
-          分頁三：每月夾錢記錄 (Monthly Records)
+          分頁三：每月夾錢記錄
       ========================================== */}
       {activeTab === 'records' && (
         <main className="max-w-6xl mx-auto px-4 pt-6 space-y-6">
-          {/* 累計統計儀表板 */}
           <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-sm">
               <span className="text-xs font-semibold text-slate-500">累計已記錄總開支 ({cumulativeStats.count}期)</span>
@@ -3201,7 +2496,7 @@ export default function App() {
 
             <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-sm">
               <span className="text-xs font-semibold text-slate-500 truncate block">
-                {formSettings.splitConfig.payerAName} 累計已過數
+                {settings.splitConfig.payerAName} 累計已過數
               </span>
               <div className="text-2xl font-extrabold text-slate-900 mt-1">
                 {formatHKD(cumulativeStats.totalContributedA, 0)}
@@ -3219,7 +2514,7 @@ export default function App() {
 
             <div className="bg-white p-5 rounded-3xl border border-slate-200 shadow-sm">
               <span className="text-xs font-semibold text-slate-500 truncate block">
-                {formSettings.splitConfig.payerBName} 累計已過數
+                {settings.splitConfig.payerBName} 累計已過數
               </span>
               <div className="text-2xl font-extrabold text-slate-900 mt-1">
                 {formatHKD(cumulativeStats.totalContributedB, 0)}
@@ -3236,7 +2531,6 @@ export default function App() {
             </div>
           </section>
 
-          {/* 記錄操作列與年份篩選 */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <h2 className="text-lg font-bold text-slate-800">每月夾錢與過數帳目</h2>
@@ -3275,7 +2569,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* 每月記錄列表 */}
           {filteredRecords.length === 0 ? (
             <div className="bg-white rounded-3xl border border-slate-200 p-12 text-center space-y-4">
               <div className="w-16 h-16 bg-slate-100 text-slate-400 rounded-2xl flex items-center justify-center mx-auto">
@@ -3284,7 +2577,7 @@ export default function App() {
               <div className="max-w-md mx-auto space-y-1">
                 <h3 className="text-base font-bold text-slate-800">尚未有任何每月供款記錄</h3>
                 <p className="text-xs text-slate-500">
-                  點擊右上角「記錄新月份供款」，系統會自動帶入你設定好的按揭金額、管理費、差餉地租及雙方夾錢比例。
+                  點擊右上角「記錄新月份供款」，系統會自動帶入按揭金額、雜費及雙方夾錢比例。
                 </p>
               </div>
               <button
@@ -3307,7 +2600,6 @@ export default function App() {
                     }`}
                   >
                     <div className="p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-                      {/* 左側：月份與金額明細 */}
                       <div className="space-y-2">
                         <div className="flex items-center gap-3">
                           <span className="text-lg font-extrabold text-slate-900">
@@ -3321,7 +2613,7 @@ export default function App() {
                           ) : (
                             <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-700">
                               <Clock className="w-3.5 h-3.5" />
-                              尚有成員未過數
+                              尚有一方未過數
                             </span>
                           )}
                         </div>
@@ -3353,9 +2645,7 @@ export default function App() {
                         )}
                       </div>
 
-                      {/* 右側：成員 A 與 成員 B 過數打卡按鈕 */}
                       <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-                        {/* 成員 A 過數卡片 */}
                         <button
                           onClick={() => handleTogglePaymentStatus(rec, 'paidA')}
                           className={`p-3.5 rounded-2xl border text-left transition flex items-center justify-between gap-4 min-w-[200px] cursor-pointer ${
@@ -3376,9 +2666,7 @@ export default function App() {
                             </div>
                             <div className="text-[11px] mt-0.5">
                               {rec.paidA ? (
-                                <span className="text-emerald-700 font-semibold">
-                                  已過數 {rec.paidABy ? `(${rec.paidABy})` : ''}
-                                </span>
+                                <span className="text-emerald-700 font-semibold">已過數 ✓</span>
                               ) : (
                                 <span className="text-amber-600 font-medium">點擊標記已過數</span>
                               )}
@@ -3395,7 +2683,6 @@ export default function App() {
                           </div>
                         </button>
 
-                        {/* 成員 B 過數卡片 */}
                         <button
                           onClick={() => handleTogglePaymentStatus(rec, 'paidB')}
                           className={`p-3.5 rounded-2xl border text-left transition flex items-center justify-between gap-4 min-w-[200px] cursor-pointer ${
@@ -3416,9 +2703,7 @@ export default function App() {
                             </div>
                             <div className="text-[11px] mt-0.5">
                               {rec.paidB ? (
-                                <span className="text-emerald-700 font-semibold">
-                                  已過數 {rec.paidBBy ? `(${rec.paidBBy})` : ''}
-                                </span>
+                                <span className="text-emerald-700 font-semibold">已過數 ✓</span>
                               ) : (
                                 <span className="text-amber-600 font-medium">點擊標記已過數</span>
                               )}
@@ -3435,7 +2720,6 @@ export default function App() {
                           </div>
                         </button>
 
-                        {/* 刪除按鈕 */}
                         {confirmDeleteId === rec.id ? (
                           <div className="flex items-center gap-1 self-end sm:self-center">
                             <button
@@ -3471,126 +2755,6 @@ export default function App() {
       )}
 
       {/* ==========================================
-          分頁三：帳本成員與設定 (Ledger & Members)
-      ========================================== */}
-      {activeTab === 'members' && (
-        <main className="max-w-3xl mx-auto px-4 pt-6 space-y-6">
-          {/* 邀請碼分享卡片 */}
-          <div className="bg-white rounded-3xl p-6 shadow-sm border border-slate-200 space-y-4">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 bg-emerald-100 text-emerald-700 rounded-2xl flex items-center justify-center">
-                <UserPlus className="w-5 h-5" />
-              </div>
-              <div>
-                <h2 className="text-lg font-bold text-slate-800">邀請伴侶或家人共同管理</h2>
-                <p className="text-xs text-slate-500">
-                  對方登入 Google 帳號後，輸入以下 6 位數邀請碼即可即時同步此帳本。
-                </p>
-              </div>
-            </div>
-
-            <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div>
-                <span className="text-xs text-slate-500 block">專屬帳本邀請碼</span>
-                <span className="text-3xl font-mono font-extrabold tracking-widest text-emerald-700">
-                  {activeLedgerId}
-                </span>
-              </div>
-              <button
-                onClick={copyInviteCode}
-                className="px-5 py-3 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold rounded-xl shadow-sm transition flex items-center justify-center gap-2 cursor-pointer"
-              >
-                {copiedCode ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                {copiedCode ? '已複製邀請碼' : '複製邀請碼傳送給對方'}
-              </button>
-            </div>
-
-            {/* 帳本名稱修改 */}
-            <div className="pt-2">
-              <label className="block text-xs font-semibold text-slate-600 mb-1.5">
-                帳本顯示名稱
-              </label>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={formSettings.ledgerName}
-                  onChange={(e) => updateSettingField('ledgerName', e.target.value)}
-                  className="flex-1 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold"
-                />
-                <button
-                  onClick={handleSaveSettingsToCloud}
-                  disabled={savingSettings}
-                  className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold rounded-xl transition cursor-pointer"
-                >
-                  更新名稱
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* 已加入成員列表 */}
-          <div className="bg-white rounded-3xl p-6 shadow-sm border border-slate-200 space-y-4">
-            <h3 className="text-base font-bold text-slate-800 flex items-center gap-2">
-              <Users className="w-5 h-5 text-emerald-600" />
-              已加入此帳本的成員 ({membersList.length})
-            </h3>
-
-            <div className="divide-y divide-slate-100">
-              {membersList.map((member) => (
-                <div key={member.uid} className="py-3.5 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
-                    {member.photoURL ? (
-                      <img
-                        src={member.photoURL}
-                        alt={member.name}
-                        className="w-10 h-10 rounded-full border border-slate-200 object-cover"
-                      />
-                    ) : (
-                      <div className="w-10 h-10 rounded-full bg-emerald-100 text-emerald-700 font-bold flex items-center justify-center">
-                        {(member.name || 'M')[0]}
-                      </div>
-                    )}
-                    <div className="min-w-0">
-                      <div className="font-bold text-slate-800 text-sm truncate flex items-center gap-2">
-                        <span>{member.name}</span>
-                        {member.uid === user.uid && (
-                          <span className="text-[11px] bg-emerald-100 text-emerald-700 px-2 py-0.5 rounded-full">
-                            你
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-xs text-slate-400 truncate">
-                        {member.email || `ID: ${member.uid}`}
-                      </div>
-                    </div>
-                  </div>
-                  <span className="text-xs font-semibold text-slate-500 bg-slate-100 px-2.5 py-1 rounded-lg">
-                    {member.role === 'owner' ? '建立者' : '協作成員'}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* 切換或建立其他帳本 */}
-          <div className="bg-white rounded-3xl p-6 shadow-sm border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
-              <h3 className="text-sm font-bold text-slate-800">切換或建立另一個帳本</h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                你可以隨時返回帳本選擇頁，建立新物業帳本或輸入其他邀請碼。
-              </p>
-            </div>
-            <button
-              onClick={handleLeaveActiveLedgerView}
-              className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition shrink-0 cursor-pointer"
-            >
-              切換 / 建立其他帳本
-            </button>
-          </div>
-        </main>
-      )}
-
-      {/* ==========================================
           彈出視窗：新增每月供款記錄 Modal
       ========================================== */}
       {showRecordModal && recordDraft && draftTotals && (
@@ -3610,7 +2774,6 @@ export default function App() {
             </div>
 
             <form onSubmit={handleCreateRecord} className="p-6 space-y-4">
-              {/* 供款年份與月份 */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">年份</label>
@@ -3640,7 +2803,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* 當月金額確認 (支援微調) */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">
@@ -3672,7 +2834,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* 當月一次性額外調整 (例如維修費、實繳季付差餉補差額) */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">
@@ -3705,7 +2866,6 @@ export default function App() {
                 </div>
               </div>
 
-              {/* 雙方應夾金額預覽 */}
               <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 space-y-2.5">
                 <div className="flex justify-between items-center text-sm font-bold text-emerald-950">
                   <span>本月合共應付總額</span>
